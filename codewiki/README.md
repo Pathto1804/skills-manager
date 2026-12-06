@@ -1,6 +1,6 @@
-# CodeWiki — Skills Manager Fork
+# CodeWiki — Skills Master Fork
 
-本目录为 **Skills Manager** Fork 项目的长期维护知识库，用于沉淀系统架构、模块边界、核心数据流与本 Fork 的痛点改造决策，避免只靠口头上下文或旧文档导致误改。
+本目录为 **Skills Master**（原 **Skills Manager** Fork）项目的长期维护知识库，用于沉淀系统架构、模块边界、核心数据流与本 Fork 的痛点改造决策，避免只靠口头上下文或旧文档导致误改。
 
 ## 目录索引
 

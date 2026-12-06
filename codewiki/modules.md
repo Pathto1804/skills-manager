@@ -44,11 +44,11 @@
 | `scenario_service.rs` | Preset/Scenario 级同步编排、共享目录引用计数保护、启动 sync_mode 对齐转换 |
 | `tool_adapters.rs`, `tool_service.rs` | 50+ 内置 Agent 适配器定义、`ToolCategory`（`Coding`/`Lobster`）、自定义工具与历史 key 迁移 |
 | `installer.rs`, `skill_metadata.rs`, `content_hash.rs` | 本地与压缩包提取、安全解压、`SKILL.md`/`skill.md` Frontmatter 解析、目录内容哈希 |
-| `git_backup.rs`, `auto_backup.rs`, `core/merge/` | 统一系统 `git` 备份（含 `proxy_url` 同步、设备身份、300s 联网超时控制）、防抖自动备份（120s quiet）、基于本地 `git2` 的对象级三方技能合并引擎（已移除 `git2_engine.rs`） |
-| `repo_lock.rs`, `git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | 中央库并发锁、`git` 路径发现（`PATH` 优先 + 平台常见安装目录兜底）与隐藏 Windows 控制台 / AppImage `LD_LIBRARY_PATH` 清理的启动器、OS Keychain + `git-askpass.sh` 凭据注入、系统 `git` 缓存拉取与纯本地 `git2` 树读取 |
-| `file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | 带有自写静音窗口（1200ms）的文件监听器、后台自动更新检查器、CLI 桥接二进制发布器 |
+| `git_backup.rs`, `auto_backup.rs`, `core/merge/` | 统一系统 `git` 备份（含 `proxy_url` 同步、设备身份、300s 联网超时控制）、防抖自动备份（120s quiet）、基于本地 `git2` 的对象级三方技能合并引擎（已移除 `git2_engine.rs`）；保留 `.skills-manager/` 与 `refs/skills-manager/*` 兼容协议 |
+| `repo_lock.rs`, `git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | 中央库并发锁（`.skills-master.lock`）、`git` 路径发现（`PATH` 优先 + 平台常见安装目录兜底）与隐藏 Windows 控制台 / AppImage `LD_LIBRARY_PATH` 清理的启动器、OS Keychain（`skills-master-git-backup`）+ `git-askpass.sh` 凭据注入、系统 `git` 缓存拉取与纯本地 `git2` 树读取 |
+| `file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | 带有自写静音窗口（1200ms）的文件监听器、后台自动更新检查器、CLI 桥接二进制发布器（`skills-master-cli`） |
 
-## 4. CLI 入口（`src-tauri/src/bin/skills-manager-cli.rs`）
+## 4. CLI 入口（`src-tauri/src/bin/skills-master-cli.rs`）
 
 - 顶层子命令：`repo`、`agents`（别名 `tools`）、`skills`、`presets`（别名 `scenarios`）、`git`、`projects`。
-- 全局选项：`--json`（机器可读输出与结构化错误码如 `TARGET_CONFLICT`）、`--skills-root <path>`（隔离操作外部仓库，状态存于 `~/.skills-manager/external/<name>-<hash>/`）。
+- 全局选项：`--json`（机器可读输出与结构化错误码如 `TARGET_CONFLICT`）、`--skills-root <path>`（隔离操作外部仓库，状态存于 `~/.skills-master/external/<name>-<hash>/`）。

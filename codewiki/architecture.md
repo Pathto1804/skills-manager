@@ -2,11 +2,11 @@
 
 ## 1. 整体分层
 
-Skills Manager 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构，共享同一份 Rust `app_lib` 核心库与本地持久化状态：
+Skills Master 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构，共享同一份 Rust `app_lib` 核心库与本地持久化状态：
 
 ```text
 +-----------------------------------+     +-----------------------------------+
-| React 19 + TS Frontend (src/)     |     | skills-manager-cli (bin/)         |
+| React 19 + TS Frontend (src/)     |     | skills-master-cli (bin/)          |
 | Views / Context / i18n / Tailwind |     | clap subcommands + --json / --root|
 +-----------------+-----------------+     +-----------------+-----------------+
                   | Tauri invoke(...)                       | Rust direct call
@@ -25,8 +25,8 @@ Skills Manager 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构
                                        |
                                        v
 +-----------------------------------------------------------------------------+
-| Local Persistence (~/.skills-manager or relocated base_dir)                 |
-| SQLite DB (WAL) | skills/ | .skills-manager/ (metadata) | bin/ (CLI bridge) |
+| Local Persistence (~/.skills-master or relocated base_dir)                  |
+| skills-master.db | skills/ | .skills-manager/ (metadata) | bin/ (CLI bridge)|
 +-----------------------------------------------------------------------------+
 ```
 
@@ -42,7 +42,7 @@ Skills Manager 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构
    - 安装 `tauri_plugin_log` 与 `panic_log` 钩子，刷新启动计时和 `take_startup_errors()`。
    - 异步 `spawn_blocking` 执行：
      - `backfill_stranded_agent_targets`：补全历史孤立部署记录。
-     - `cli_bridge::ensure_bridge`：将随包 `skills-manager-cli` 复制到 `~/.skills-manager/bin/`，验证 `--version` 后写入 `.version` 校验文件。
+     - `cli_bridge::ensure_bridge`：将随包 `skills-master-cli` 复制到 `~/.skills-master/bin/`，验证 `--version` 后写入 `.version` 校验文件。
      - `merge::recover_on_startup`：恢复中断的三方对象合并状态。
      - `migrate_embedded_credentials`：将备份远端 URL 中嵌入的凭据迁移至 OS Keychain。
    - 按配置创建系统托盘（支持预设快捷切换、更新检查、打开目录、退出），并注册 `CloseRequested` 拦截（交由前端决策隐藏到托盘或退出）。

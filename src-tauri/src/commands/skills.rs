@@ -3618,7 +3618,7 @@ pub(crate) fn library_dir(central_path: &str) -> Result<PathBuf, AppError> {
         Ok(path)
     } else {
         Err(AppError::invalid_input(format!(
-            "This skill is recorded outside the library ({central_path}); Skills Manager will not modify that folder"
+            "This skill is recorded outside the library ({central_path}); Skills Master will not modify that folder"
         )))
     }
 }

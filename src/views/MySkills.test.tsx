@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
 async function render(mode: "grid" | "list") {
-  localStorage.setItem("skills-manager.skillViewMode", mode);
+  localStorage.setItem("skills-master.skillViewMode", mode);
   const node = mount(<MySkills />);
   await act(async () => {});
   return node;
