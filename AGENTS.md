@@ -2,6 +2,8 @@
 
 Repository guidance for developing and maintaining this fork of **Skills Manager** (`v1.45.0`).
 
+> **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-manager`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
+
 > Also read [REVIEW.md](./REVIEW.md) (defect-driven review checklist), [docs/skill-format-detection-spec.md](./docs/skill-format-detection-spec.md), and the [CodeWiki](./codewiki/README.md) before modifying core sync, git, scanning, or UI logic.
 
 ---
@@ -156,3 +158,20 @@ npm run cli -- --help
 ```
 
 > Note: Bare `tsc --noEmit` checks no files because the root `tsconfig.json` only defines project references (`tsconfig.app.json`, `tsconfig.node.json`). Always use `npm run build` (which runs `tsc -b && vite build`).
+
+---
+
+## 8. Fork Git & 远端安全红线（严禁推向上游）
+
+本仓库为个人自用 Fork，所有 AI Agent 在执行任何 Git 推送或 GitHub CLI 远端操作前，**必须遵守以下硬性限制**：
+
+1. **推送前必核对远端（Mandatory Pre-Push Check）**：
+   - 执行任何 `git push` 或 `gh pr` 命令前，先运行 `git remote -v` 与 `git branch -vv` 确认目标远端 URL。
+   - `origin` 必须指向个人 Fork 仓库（`https://github.com/Pathto1804/skills-manager.git`），`upstream` 指向原仓库（`https://github.com/xingkongliang/skills-manager.git`）。
+2. **严禁向 `upstream` 推送或提 PR**：
+   - **绝对禁止**执行 `git push upstream ...`，或任何将本地修改推送到 `xingkongliang/skills-manager` 的操作。
+   - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。
+   - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-manager`（除非用户明确且单独要求向上游开源项目提交 PR）。
+3. **禁止裸 `git push`**：
+   - 推送时必须显式写出个人远端和分支名（如 `git push origin main` 或 `git push -u origin <branch>`），并先确认当前分支的 tracking remote 并非 `upstream`。
+   - 强烈建议在本机额外配置 `git remote set-url --push upstream no_push` 作为底层防误触保护。
