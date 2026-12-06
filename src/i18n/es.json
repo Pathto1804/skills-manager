@@ -632,8 +632,6 @@
     "gitDisconnect": "Desconectar",
     "gitDisconnectHint": "Desconectar elimina la configuración remota solo de esta máquina. Los skills locales y el repositorio remoto se conservan.",
     "gitDisconnected": "Copia de seguridad desconectada. Los skills locales y los datos remotos se conservan.",
-    "gitEngineGit2": "Motor Git integrado (experimental)",
-    "gitEngineGit2Desc": "Usa el motor Git integrado de la aplicación para las operaciones de red de la copia de seguridad por HTTPS, sin necesidad del git del sistema, con credenciales inyectadas desde el llavero. SSH y los remotos personalizados siempre usan el git del sistema. Desactívalo para revertirlo en cualquier momento.",
     "gitErrorAuth": "Error de autenticación. Comprueba la clave SSH o el token de acceso.",
     "gitErrorConflict": "Los cambios locales y remotos están en conflicto. Elige cómo resolverlo.",
     "gitErrorFilesKeptAside": "La operación no terminó con normalidad. Algunos archivos se guardaron fuera de la biblioteca de skills; no los elimines",

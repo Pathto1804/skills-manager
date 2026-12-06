@@ -697,8 +697,6 @@
     "gitDisconnect": "연결 해제",
     "gitDisconnected": "백업 연결을 해제했습니다. 로컬 스킬과 원격 데이터는 그대로 남습니다.",
     "gitDisconnectHint": "연결 해제는 이 기기의 원격 설정만 지웁니다. 로컬 스킬과 원격 저장소는 그대로 남습니다.",
-    "gitEngineGit2": "내장 Git 엔진(실험 기능)",
-    "gitEngineGit2Desc": "HTTPS 백업 네트워크 작업에 앱 내장 Git 엔진을 씁니다. 시스템 Git이 없어도 되고 인증 정보는 키체인에서 가져옵니다. SSH와 직접 지정한 원격은 항상 시스템 Git을 씁니다. 끄면 언제든 되돌아갑니다.",
     "gitMergeEngineObject": "스킬 단위 동기화 병합",
     "gitMergeEngineObjectDesc": "기본값입니다. 동기화된 변경을 텍스트 줄이 아니라 스킬 단위로 병합합니다. 이름 변경과 편집이 함께 반영되고, 충돌한 스킬은 동기화를 막는 대신 로컬에 남긴 채 백업 페이지에 올려 확인하게 합니다. 끄면 예전 방식인 줄 단위 Git 병합으로 돌아갑니다.",
     "gitStartBackup": "백업 설정",

@@ -2,13 +2,46 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::git2_engine;
 use super::git_command::git_command;
 use super::git_credentials;
 use super::merge::protocol;
 use super::repo_lock::RepoLock;
+
+static PROXY_URL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+/// Sync the persisted proxy URL from settings. Called at the entry of backup
+/// commands (core code has no store access).
+pub fn set_proxy_url(proxy_url: Option<String>) {
+    *PROXY_URL
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = proxy_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+}
+
+fn proxy_url() -> Option<String> {
+    PROXY_URL
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn proxy_config_args(proxy: Option<&str>) -> Vec<String> {
+    let Some(proxy) = proxy.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    vec![
+        "-c".to_string(),
+        format!("http.proxy={proxy}"),
+        "-c".to_string(),
+        format!("https.proxy={proxy}"),
+    ]
+}
 
 /// Upper bound for a single network round-trip against the backup remote
 /// (fetch, push, ls-remote): 300s total deadline. Slow-but-moving HTTP
@@ -160,12 +193,6 @@ pub fn fetch_remote(skills_dir: &Path) -> Result<()> {
 
     let branch = run_git(skills_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
         .unwrap_or_else(|_| "main".to_string());
-    if let Some(url) = raw_remote_url(skills_dir).filter(|u| git2_engine::applies_to(u)) {
-        if let Err(e) = git2_engine::fetch(skills_dir, Some(&branch), &url) {
-            log::warn!("git fetch (git2, best-effort): {e:#}");
-        }
-        return Ok(());
-    }
     let env = remote_credential_env(skills_dir);
     let _ = run_git_env(skills_dir, &["fetch", "--quiet", "origin", &branch], &env);
     Ok(())
@@ -285,7 +312,7 @@ pub(crate) fn init_repo_unlocked(skills_dir: &Path, device_name: &str) -> Result
         anyhow::bail!("Already a git repository");
     }
 
-    // Pin the classic ref format: libgit2 cannot open reftable repositories,
+    // Pin the classic ref format: libgit2 (object merge engine) cannot open reftable repositories,
     // and the user's git may default to it via config or the environment.
     let output = git_command()
         .args(["-c", "init.defaultRefFormat=files", "init"])
@@ -346,15 +373,9 @@ pub(crate) fn set_remote_unlocked(skills_dir: &Path, url: &str) -> Result<()> {
     }
 
     // Fetch remote to set up tracking
-    if git2_engine::applies_to(url) {
-        if let Err(e) = git2_engine::fetch(skills_dir, None, url) {
-            log::warn!("git set_remote: initial fetch failed (continuing): {e:#}");
-        }
-    } else {
-        let env = remote_credential_env(skills_dir);
-        if let Err(e) = run_git_env(skills_dir, &["fetch", "origin"], &env) {
-            log::warn!("git set_remote: initial fetch failed (continuing): {e}");
-        }
+    let env = remote_credential_env(skills_dir);
+    if let Err(e) = run_git_env(skills_dir, &["fetch", "origin"], &env) {
+        log::warn!("git set_remote: initial fetch failed (continuing): {e}");
     }
 
     // Set upstream tracking if branch exists on remote
@@ -393,9 +414,6 @@ pub(crate) fn set_remote_url_only(skills_dir: &Path, url: &str) -> Result<()> {
 
 /// Cheap network round-trip proving we can authenticate against origin.
 pub(crate) fn verify_remote_auth(skills_dir: &Path) -> Result<()> {
-    if let Some(url) = raw_remote_url(skills_dir).filter(|u| git2_engine::applies_to(u)) {
-        return git2_engine::ls_remote_refs(&url).map(|_| ());
-    }
     let env = remote_credential_env(skills_dir);
     run_git_env(skills_dir, &["ls-remote", "--heads", "origin"], &env).map(|_| ())
 }
@@ -404,22 +422,19 @@ pub(crate) fn verify_remote_auth(skills_dir: &Path) -> Result<()> {
 /// Uses stored keychain credentials via askpass when available. Distinguishes
 /// "freshly created empty repository" from "existing backup to restore".
 pub fn remote_has_heads(url: &str) -> Result<bool> {
-    if git2_engine::applies_to(url) {
-        let refs = git2_engine::ls_remote_refs(url)?;
-        return Ok(refs.iter().any(|r| r.starts_with("refs/heads/")));
-    }
     let env = git_credentials::credential_env_for_url(url);
-    let output = git_command()
-        .args(["ls-remote", "--heads"])
-        .arg(url)
-        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-        .output()
-        .context("Failed to run git command")?;
+    let mut cmd = configure_network_git_command(None, proxy_url().as_deref());
+    cmd.args(["ls-remote", "--heads"]).arg(url);
+    let output = run_network_git_command(cmd, "ls-remote", &env, NETWORK_TIMEOUT)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        if detail.is_empty() {
+            anyhow::bail!("git ls-remote failed with exit code {}", output.status);
+        }
         anyhow::bail!(
             "git ls-remote failed: {}",
-            redact_urls_in_text(stderr.trim())
+            redact_urls_in_text(detail)
         );
     }
     Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
@@ -495,20 +510,6 @@ pub fn prune_hidden_refs_on_remote(skills_dir: &Path) -> Result<usize> {
     ensure_repo(skills_dir)?;
     const HIDDEN_PREFIX: &str = "refs/skills-manager/";
 
-    if let Some(url) = raw_remote_url(skills_dir).filter(|u| git2_engine::applies_to(u)) {
-        let refs: Vec<String> = git2_engine::ls_remote_refs(&url)?
-            .into_iter()
-            .filter(|r| r.starts_with(HIDDEN_PREFIX))
-            .collect();
-        if refs.is_empty() {
-            return Ok(0);
-        }
-        let refspecs: Vec<String> = refs.iter().map(|r| format!(":{r}")).collect();
-        git2_engine::push_refs(skills_dir, &refspecs, &url)?;
-        log::info!("git prune hidden refs (git2): removed {} remote ref(s)", refs.len());
-        return Ok(refs.len());
-    }
-
     let env = remote_credential_env(skills_dir);
     let listed = run_git_env(
         skills_dir,
@@ -565,10 +566,6 @@ pub(crate) fn push_unlocked(skills_dir: &Path) -> Result<()> {
     let branch = run_git(skills_dir, &["rev-parse", "--abbrev-ref", "HEAD"])
         .unwrap_or_else(|_| "main".to_string());
     log::info!("git push: starting on branch {branch}");
-
-    if let Some(url) = raw_remote_url(skills_dir).filter(|u| git2_engine::applies_to(u)) {
-        return push_via_git2(skills_dir, &branch, &url);
-    }
 
     let env = remote_credential_env(skills_dir);
 
@@ -633,61 +630,6 @@ pub(crate) fn push_unlocked(skills_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// git2-engine variant of `push_unlocked`: branch first, then any snapshot
-/// tags the remote is missing. Mirrors the system-git path's semantics,
-/// including treating a failed remote-tag listing as "push all tags"
-/// (re-pushing an existing identical tag is a no-op).
-fn push_via_git2(skills_dir: &Path, branch: &str, url: &str) -> Result<()> {
-    git2_engine::push_refs(
-        skills_dir,
-        &[format!("refs/heads/{branch}:refs/heads/{branch}")],
-        url,
-    )?;
-    // Idempotent; makes ahead/behind and upstream-health work after the
-    // first push, mirroring `push -u`.
-    let _ = run_git(
-        skills_dir,
-        &[
-            "branch",
-            "--set-upstream-to",
-            &format!("origin/{branch}"),
-            branch,
-        ],
-    );
-
-    let local_snapshot_tags: Vec<String> = run_git(skills_dir, &["tag", "--list", "sm-v-*"])?
-        .lines()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(|t| t.to_string())
-        .collect();
-
-    if !local_snapshot_tags.is_empty() {
-        let remote_snapshot_tags: std::collections::HashSet<String> =
-            git2_engine::ls_remote_refs(url)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|r| r.strip_prefix("refs/tags/").map(|t| t.to_string()))
-                .filter(|t| t.starts_with("sm-v-"))
-                .collect();
-
-        let missing_tag_refs: Vec<String> = local_snapshot_tags
-            .into_iter()
-            .filter(|tag| !remote_snapshot_tags.contains(tag))
-            .map(|tag| format!("refs/tags/{tag}:refs/tags/{tag}"))
-            .collect();
-
-        if !missing_tag_refs.is_empty() {
-            let pushed = missing_tag_refs.len();
-            git2_engine::push_refs(skills_dir, &missing_tag_refs, url)?;
-            log::info!("git push (git2): pushed {pushed} snapshot tag(s)");
-        }
-    }
-
-    log::info!("git push (git2): done");
-    Ok(())
-}
-
 /// Pull from the remote repository.
 #[allow(dead_code)]
 pub fn pull(skills_dir: &Path) -> Result<()> {
@@ -711,14 +653,10 @@ pub(crate) fn current_branch(skills_dir: &Path) -> String {
         .unwrap_or_else(|_| "main".to_string())
 }
 
-/// Fetch one branch from origin through whichever network engine applies.
+/// Fetch one branch from origin via system git.
 pub(crate) fn fetch_branch(skills_dir: &Path, branch: &str) -> Result<()> {
-    if let Some(url) = raw_remote_url(skills_dir).filter(|u| git2_engine::applies_to(u)) {
-        git2_engine::fetch(skills_dir, Some(branch), &url)
-    } else {
-        let env = remote_credential_env(skills_dir);
-        run_git_env_checked(skills_dir, &["fetch", "origin", branch], &env)
-    }
+    let env = remote_credential_env(skills_dir);
+    run_git_env_checked(skills_dir, &["fetch", "origin", branch], &env)
 }
 
 /// Line-level merge of the already-fetched remote branch via system git —
@@ -1072,41 +1010,32 @@ pub(crate) fn clone_into_unlocked(
     );
 
     // Clone
-    let clone_result: Result<()> = if git2_engine::applies_to(url) {
-        git2_engine::clone(url, skills_dir)
-    } else {
-        let env = git_credentials::credential_env_for_url(url);
-        let output = git_command()
-            .args(["-c", "init.defaultRefFormat=files", "clone"])
-            .env_remove("GIT_DEFAULT_REF_FORMAT")
-            .arg(url)
-            .arg(skills_dir)
-            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .output();
-        match output {
-            Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => {
-                let stderr = String::from_utf8_lossy(&o.stderr);
-                let detail = stderr.trim();
-                if detail.is_empty() {
-                    Err(anyhow::anyhow!("git clone failed with exit code {}", o.status))
-                } else {
-                    Err(anyhow::anyhow!(
-                        "git clone failed: {}",
-                        redact_urls_in_text(detail)
-                    ))
-                }
+    let env = git_credentials::credential_env_for_url(url);
+    let mut cmd = configure_network_git_command(None, proxy_url().as_deref());
+    cmd.args(["-c", "init.defaultRefFormat=files", "clone"])
+        .env_remove("GIT_DEFAULT_REF_FORMAT")
+        .arg(url)
+        .arg(skills_dir);
+    let clone_result: Result<()> = match run_network_git_command(cmd, "clone", &env, NETWORK_TIMEOUT) {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => {
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            let detail = stderr.trim();
+            if detail.is_empty() {
+                Err(anyhow::anyhow!("git clone failed with exit code {}", o.status))
+            } else {
+                Err(anyhow::anyhow!(
+                    "git clone failed: {}",
+                    redact_urls_in_text(detail)
+                ))
             }
-            Err(e) => Err(anyhow::Error::new(e).context("Failed to spawn git clone")),
         }
+        Err(e) => Err(e),
     };
 
     if let Err(e) = clone_result {
-        // A partial git2 clone can leave a half-created target (system git
-        // cleans up after itself); clear it so a retry doesn't hit "already
-        // a git repository".
+        // Clear any `.git` left by a partial or timed-out clone so a retry
+        // doesn't hit "already a git repository".
         log::warn!("git clone: failed: {e:#}");
         return match backup_dir {
             Some(backup) => put_back_pre_clone_library(skills_dir, &backup, e).map(|()| None),
@@ -1642,7 +1571,7 @@ fn ensure_repo(skills_dir: &Path) -> Result<()> {
     ensure_files_ref_format(skills_dir)
 }
 
-/// libgit2 (merge, git2 engine) cannot open a reftable repository; it would
+/// libgit2 (object merge engine) cannot open a reftable repository; it would
 /// fail later with an opaque "invalid ref" error. Created when the user's git
 /// defaults to reftable. Migrating rewrites the user's refs, so we only explain.
 pub(crate) fn ensure_files_ref_format(skills_dir: &Path) -> Result<()> {
@@ -1851,26 +1780,33 @@ fn network_runner_extra_envs() -> Vec<(String, String)> {
     Vec::new()
 }
 
-fn run_git_env_killable_with_timeout(
-    dir: &Path,
-    args: &[&str],
-    envs: &[(String, String)],
-    timeout: Duration,
-) -> Result<String> {
-    use std::process::Stdio;
-
-    // Never inject SSH configuration (reviewer point 1) and never gate
-    // low-speed flags on the URL text (reviewer point 2): every backup call
-    // addresses `origin`, so sniffing args for `://` only ever matched the
-    // test.
+fn configure_network_git_command(
+    dir: Option<&Path>,
+    proxy: Option<&str>,
+) -> std::process::Command {
     let mut cmd = git_command();
-    cmd.arg("-C").arg(dir);
+    if let Some(dir) = dir {
+        cmd.arg("-C").arg(dir);
+    }
     for arg in network_runner_global_args() {
         cmd.arg(arg);
     }
+    for arg in proxy_config_args(proxy) {
+        cmd.arg(arg);
+    }
+    cmd
+}
+
+fn run_network_git_command(
+    mut cmd: std::process::Command,
+    op_name: &str,
+    envs: &[(String, String)],
+    timeout: Duration,
+) -> Result<std::process::Output> {
+    use std::process::Stdio;
+
     let extra_envs = network_runner_extra_envs();
     let mut child = cmd
-        .args(args)
         .envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .envs(extra_envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         // Never let a remote ask for input: without this a credential or
@@ -1903,27 +1839,39 @@ fn run_git_env_killable_with_timeout(
                 anyhow::bail!("Failed to wait for git: {e:#}");
             }
             Ok(Some(status)) => {
-                let output = std::process::Output {
+                return Ok(std::process::Output {
                     status,
                     stdout: stdout_thread.join().unwrap_or_default(),
                     stderr: stderr_thread.join().unwrap_or_default().into_bytes(),
-                };
-                return check_git_output(&output);
+                });
             }
             Ok(None) => {
                 if Instant::now() > deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    anyhow::bail!(
-                        "git {} timed out after {}s",
-                        args.first().unwrap_or(&"?"),
-                        timeout.as_secs()
-                    );
+                    anyhow::bail!("git {} timed out after {}s", op_name, timeout.as_secs());
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
     }
+}
+
+fn run_git_env_killable_with_timeout(
+    dir: &Path,
+    args: &[&str],
+    envs: &[(String, String)],
+    timeout: Duration,
+) -> Result<String> {
+    // Never inject SSH configuration (reviewer point 1) and never gate
+    // low-speed flags on the URL text (reviewer point 2): every backup call
+    // addresses `origin`, so sniffing args for `://` only ever matched the
+    // test.
+    let mut cmd = configure_network_git_command(Some(dir), proxy_url().as_deref());
+    cmd.args(args);
+    let op_name = args.first().copied().unwrap_or("?");
+    let output = run_network_git_command(cmd, op_name, envs, timeout)?;
+    check_git_output(&output)
 }
 
 fn check_git_output(output: &std::process::Output) -> Result<String> {
@@ -3651,5 +3599,21 @@ mod tests {
         let args = network_runner_global_args();
         assert!(args.contains(&"http.lowSpeedLimit=1000"));
         assert!(args.contains(&"http.lowSpeedTime=60"));
+    }
+
+    #[test]
+    fn proxy_config_args_adds_http_and_https_flags_when_present() {
+        assert!(proxy_config_args(None).is_empty());
+        assert!(proxy_config_args(Some("")).is_empty());
+        assert!(proxy_config_args(Some("   ")).is_empty());
+        assert_eq!(
+            proxy_config_args(Some("  http://127.0.0.1:7890  ")),
+            vec![
+                "-c",
+                "http.proxy=http://127.0.0.1:7890",
+                "-c",
+                "https.proxy=http://127.0.0.1:7890",
+            ]
+        );
     }
 }

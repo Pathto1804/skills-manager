@@ -3766,9 +3766,8 @@ fn run_git(
     has_skills_root: bool,
     json: bool,
 ) -> anyhow::Result<()> {
-    // The app applies the saved git engine (git2 / system) and proxy before
-    // anything that can reach the network; the CLI does the same.
-    git_cmd::sync_engine_pref(store);
+    // Apply the persisted proxy setting before anything that can reach the network.
+    git_cmd::sync_proxy_pref(store);
     match args.command {
         GitCommand::Status => {
             print_json(&git_backup::get_status(&central_repo::skills_dir())?, json)

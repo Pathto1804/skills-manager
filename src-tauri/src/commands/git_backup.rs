@@ -1,6 +1,6 @@
 use crate::core::{
-    central_repo, error::AppError, git2_engine, git_backup, git_credentials, git_fetcher,
-    github_api, merge, skill_metadata, sync_metadata,
+    central_repo, error::AppError, git_backup, git_credentials, git_fetcher, github_api, merge,
+    skill_metadata, sync_metadata,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -20,17 +20,11 @@ fn classify_git_chain(e: anyhow::Error) -> AppError {
     AppError::classify_git_error(format!("{e:#}"))
 }
 
-/// Push the persisted engine choice (`git_backup_engine` = "git2" | "system")
-/// and proxy setting into the core layer, which has no store access. Called
-/// at the entry of every command that can touch the network.
-pub fn sync_engine_pref(store: &SkillStore) {
-    let git2_enabled = store
-        .get_setting("git_backup_engine")
-        .ok()
-        .flatten()
-        .map(|v| v.trim() == "git2")
-        .unwrap_or(false);
-    git2_engine::set_preference(git2_enabled, store.proxy_url());
+/// Push the persisted proxy setting into the core git backup layer,
+/// which has no store access. Called at the entry of every command that can
+/// touch the network.
+pub fn sync_proxy_pref(store: &SkillStore) {
+    git_backup::set_proxy_url(store.proxy_url());
 }
 
 /// Resolve the device name (§4.3 设备命名): the persisted setting, or a
@@ -85,7 +79,7 @@ impl Drop for FetchInFlightGuard {
 
 #[tauri::command]
 pub async fn git_backup_fetch(store: State<'_, Arc<SkillStore>>) -> Result<(), AppError> {
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     // Coalesce concurrent fetches: a `git fetch` against the central repo
     // already in flight makes any duplicate request redundant, and stacking
     // them up holds open ssh connections to GitHub.
@@ -220,15 +214,15 @@ pub fn restore_backup_version(store: &SkillStore, tag: &str) -> anyhow::Result<S
     })
 }
 
-/// Clone a backup into the library: the saved git engine applies,
-/// credentials in the URL go to the keychain, and the index is rebuilt from
-/// what arrived. Unlike the app, a token the keychain will not take fails the
-/// clone instead of landing in `.git/config`, and a failed clone puts the
-/// host's previous credential back. `strict_target` also refuses a
-/// populated folder that is not a repo (the CLI's `--skills-root`).
+/// Clone a backup into the library: credentials in the URL go to the
+/// keychain, and the index is rebuilt from what arrived. Unlike the app, a
+/// token the keychain will not take fails the clone instead of landing in
+/// `.git/config`, and a failed clone puts the host's previous credential back.
+/// `strict_target` also refuses a populated folder that is not a repo (the
+/// CLI's `--skills-root`).
 pub fn clone_backup(store: &SkillStore, url: &str, strict_target: bool) -> anyhow::Result<()> {
     git_fetcher::validate_git_url(url)?;
-    sync_engine_pref(store);
+    sync_proxy_pref(store);
     with_url_credentials(url.trim(), |clean| {
         clone_backup_unchecked(store, clean, strict_target)
     })
@@ -250,14 +244,14 @@ fn clone_backup_unchecked(
     })
 }
 
-/// Point the backup at a remote, as the app's backup settings do: the saved
-/// git engine applies, credentials in the URL go to the keychain (or the call
-/// fails; they never reach `.git/config`, and a failure puts the host's
-/// previous credential back), and the remote setting is saved with the
-/// credential-free URL, which is returned.
+/// Point the backup at a remote, as the app's backup settings do:
+/// credentials in the URL go to the keychain (or the call fails; they never
+/// reach `.git/config`, and a failure puts the host's previous credential
+/// back), and the remote setting is saved with the credential-free URL, which
+/// is returned.
 pub fn set_backup_remote(store: &SkillStore, url: &str) -> anyhow::Result<String> {
     git_fetcher::validate_git_url(url)?;
-    sync_engine_pref(store);
+    sync_proxy_pref(store);
     with_url_credentials(url.trim(), |clean| {
         git_backup::set_remote(&central_repo::skills_dir(), clean)?;
         store.set_setting("git_backup_remote_url", clean)?;
@@ -290,7 +284,7 @@ pub async fn github_backup_connect(
     repo_name: String,
 ) -> Result<GithubBackupConnectResult, AppError> {
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     tokio::task::spawn_blocking(move || {
         connect_with_token(&store, token.trim(), repo_name.trim(), "pat")
     })
@@ -376,7 +370,7 @@ pub async fn github_device_flow_poll(
     repo_name: String,
 ) -> Result<GithubDevicePollResult, AppError> {
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     tokio::task::spawn_blocking(move || {
         let proxy_url = store.proxy_url();
         match github_api::device_flow_poll(&device_code, proxy_url.as_deref())
@@ -417,7 +411,7 @@ pub async fn git_backup_set_remote(
     store: State<'_, Arc<SkillStore>>,
     url: String,
 ) -> Result<String, AppError> {
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     git_fetcher::validate_git_url(&url).map_err(AppError::git)?;
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
@@ -481,7 +475,7 @@ pub async fn git_backup_commit(
 
 #[tauri::command]
 pub async fn git_backup_push(store: State<'_, Arc<SkillStore>>) -> Result<(), AppError> {
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     let store = store.inner().clone();
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
@@ -499,7 +493,7 @@ pub async fn git_backup_pull(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<merge::MergeSummary, AppError> {
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
         git_backup::with_repo_lock("git pull", || {
@@ -551,7 +545,7 @@ pub async fn git_backup_sync(
     message: String,
 ) -> Result<SyncOutcome, AppError> {
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
         git_backup::with_repo_lock("git sync", || run_sync_blocking(&store, &skills_dir, &message))
@@ -706,7 +700,7 @@ pub async fn git_backup_clone(
 ) -> Result<Option<String>, AppError> {
     git_fetcher::validate_git_url(&url).map_err(AppError::git)?;
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
         let effective = sanitize_url_to_keychain(url.trim());
@@ -744,7 +738,7 @@ pub async fn git_backup_reclone(
 ) -> Result<RecloneResult, AppError> {
     git_fetcher::validate_git_url(&url).map_err(AppError::git)?;
     let store = store.inner().clone();
-    sync_engine_pref(&store);
+    sync_proxy_pref(&store);
     let skills_dir = central_repo::skills_dir();
     tokio::task::spawn_blocking(move || {
         let effective = sanitize_url_to_keychain(url.trim());
@@ -888,7 +882,7 @@ pub async fn git_backup_migrate_credentials(
 }
 
 pub fn migrate_embedded_credentials(store: &SkillStore) -> anyhow::Result<Option<String>> {
-    sync_engine_pref(store);
+    sync_proxy_pref(store);
     let skills_dir = central_repo::skills_dir();
     git_backup::with_repo_lock("git credential migration", || {
         migrate_embedded_credentials_unlocked(store, &skills_dir)

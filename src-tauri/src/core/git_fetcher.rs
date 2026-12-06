@@ -1,10 +1,9 @@
 use super::git_command::git_command;
 use crate::core::central_repo;
-use crate::core::git_credentials;
 use crate::core::skill_metadata;
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
-use git2::{Direction, Repository};
+use git2::Repository;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
@@ -885,6 +884,8 @@ fn run_git_watched(
     on_progress: &Option<ProgressCallback>,
 ) -> Result<()> {
     let mut child = command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -964,9 +965,7 @@ fn clone_repo_full(
     prune_repo_cache(&cached_dir);
 
     let timeout = Duration::from_secs(CLONE_TIMEOUT_SECS);
-    let mut system_git_stderr: Option<String> = None;
 
-    // Try system git first (faster, supports SSH).
     let mut command = git_command();
     command.arg("clone").arg("--depth").arg("1");
     if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
@@ -977,194 +976,71 @@ fn clone_repo_full(
         command.arg("--branch").arg(branch);
     }
     command.arg("--progress"); // Force progress output to stderr.
-    let child = command
+    let mut child = command
         .arg(url)
         .arg(&cached_dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .spawn();
+        .spawn()
+        .with_context(|| format!("Failed to start git clone for {url}"))?;
 
-    if let Ok(mut child) = child {
-        let (stderr_rx, stderr_thread) =
-            spawn_stderr_collector(child.stderr.take(), on_progress.is_some());
+    let (stderr_rx, stderr_thread) =
+        spawn_stderr_collector(child.stderr.take(), on_progress.is_some());
 
-        let deadline = Instant::now() + timeout;
-        loop {
-            if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&cached_dir);
+            anyhow::bail!("Installation cancelled");
+        }
+
+        // Forward progress lines from stderr thread.
+        if let Some(ref cb) = on_progress {
+            while let Ok(line) = stderr_rx.try_recv() {
+                if !is_ssh_warning(&line) && !line.trim().is_empty() {
+                    cb(&line);
+                }
+            }
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let collected = stderr_thread.join().unwrap_or_default();
+                if status.success() {
+                    return materialize_cached_repo(&cached_dir, cancel);
+                }
+                let _ = std::fs::remove_dir_all(&cached_dir);
+                let detail = collected.trim();
+                if detail.is_empty() {
+                    anyhow::bail!("Failed to clone {}: git exited with {}", url, status);
+                } else {
+                    anyhow::bail!("Failed to clone {}: {}", url, detail);
+                }
+            }
+            Ok(None) => {
+                if Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_dir_all(&cached_dir);
+                    anyhow::bail!(
+                        "Git clone timed out after {}s — check your network connection",
+                        CLONE_TIMEOUT_SECS
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = std::fs::remove_dir_all(&cached_dir);
-                anyhow::bail!("Installation cancelled");
-            }
-
-            // Forward progress lines from stderr thread.
-            if let Some(ref cb) = on_progress {
-                while let Ok(line) = stderr_rx.try_recv() {
-                    if !is_ssh_warning(&line) && !line.trim().is_empty() {
-                        cb(&line);
-                    }
-                }
-            }
-
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let collected = stderr_thread.join().unwrap_or_default();
-                    if status.success() {
-                        return materialize_cached_repo(&cached_dir, cancel);
-                    }
-                    system_git_stderr = Some(collected);
-                    // Clean up failed clone.
-                    let _ = std::fs::remove_dir_all(&cached_dir);
-                    break; // fall through to git2
-                }
-                Ok(None) => {
-                    if Instant::now() > deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = std::fs::remove_dir_all(&cached_dir);
-                        anyhow::bail!(
-                            "Git clone timed out after {}s — check your network connection",
-                            CLONE_TIMEOUT_SECS
-                        );
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                Err(_) => {
-                    let _ = std::fs::remove_dir_all(&cached_dir);
-                    break;
-                }
+                anyhow::bail!("Failed to wait for git clone: {e}");
             }
         }
     }
-
-    // Fallback to git2 with timeout and shallow clone.
-    if let Some(ref cb) = on_progress {
-        cb("Trying alternative clone method…");
-    }
-
-    let mut builder = git2::build::RepoBuilder::new();
-    if let Some(branch) = branch {
-        builder.branch(branch);
-    }
-
-    let cancel_clone = cancel.cloned();
-    let clone_deadline = Instant::now() + Duration::from_secs(CLONE_TIMEOUT_SECS);
-    let mut callbacks = git2::RemoteCallbacks::new();
-
-    let progress_for_cb: Option<Arc<std::sync::Mutex<ProgressCallback>>> =
-        on_progress.map(|cb| Arc::new(std::sync::Mutex::new(cb)));
-    let progress_for_transfer = progress_for_cb.clone();
-
-    callbacks.transfer_progress(move |stats| {
-        if let Some(ref c) = cancel_clone {
-            if c.load(Ordering::SeqCst) {
-                return false;
-            }
-        }
-        if Instant::now() > clone_deadline {
-            return false;
-        }
-        if let Some(ref cb) = progress_for_transfer {
-            if let Ok(cb) = cb.lock() {
-                let msg = format!(
-                    "Receiving objects: {}/{} ({:.1} KB)",
-                    stats.received_objects(),
-                    stats.total_objects(),
-                    stats.received_bytes() as f64 / 1024.0
-                );
-                cb(&msg);
-            }
-        }
-        true
-    });
-
-    git_credentials::install_git2_credentials(&mut callbacks, url);
-    let mut fetch_opts = git2::FetchOptions::new();
-    fetch_opts.remote_callbacks(callbacks);
-    fetch_opts.depth(1);
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        let mut proxy_opts = git2::ProxyOptions::new();
-        proxy_opts.url(proxy);
-        fetch_opts.proxy_options(proxy_opts);
-    }
-    builder.fetch_options(fetch_opts);
-
-    match builder.clone(url, &cached_dir) {
-        Ok(_) => materialize_cached_repo(&cached_dir, cancel),
-        Err(git2_err) => {
-            // The pinned ref may be a tag, which the clone above cannot check
-            // out. Retry in the shape that works before giving up.
-            if let Some(pinned) = branch {
-                if clone_tag_with_git2(url, pinned, &cached_dir, cancel, proxy_url).is_ok() {
-                    return materialize_cached_repo(&cached_dir, cancel);
-                }
-            }
-            let _ = std::fs::remove_dir_all(&cached_dir);
-            // Include system git stderr in the error if available.
-            let detail = system_git_stderr
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| format!(" (system git: {})", s.trim()))
-                .unwrap_or_default();
-            anyhow::bail!("Failed to clone {}: {}{}", url, git2_err, detail)
-        }
-    }
-}
-
-/// Fetch a repository pinned to a **tag** with libgit2.
-///
-/// `RepoBuilder::branch` resolves its argument under `refs/remotes/origin/`, so
-/// a tag fails there with "reference 'refs/remotes/origin/<tag>' not found".
-/// Init an empty repo and shallow-fetch the tag ref directly instead, then
-/// detach onto the commit it peels to — cloning the default branch first would
-/// download a second snapshot nobody wants.
-///
-/// Verified against a real https remote; `file://` cannot do shallow at all, so
-/// a local-transport test would prove nothing here.
-///
-/// Only reachable when system git is missing or failed: system git's
-/// `clone --branch` already accepts tags.
-fn clone_tag_with_git2(
-    url: &str,
-    tag: &str,
-    cached_dir: &Path,
-    cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
-) -> Result<()> {
-    let _ = std::fs::remove_dir_all(cached_dir);
-    let deadline = Instant::now() + Duration::from_secs(CLONE_TIMEOUT_SECS);
-    let fetch_opts = || {
-        let cancel = cancel.cloned();
-        let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.transfer_progress(move |_| {
-            if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
-                return false;
-            }
-            Instant::now() <= deadline
-        });
-        git_credentials::install_git2_credentials(&mut callbacks, url);
-        let mut opts = git2::FetchOptions::new();
-        opts.remote_callbacks(callbacks);
-        opts.depth(1);
-        if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-            let mut proxy_opts = git2::ProxyOptions::new();
-            proxy_opts.url(proxy);
-            opts.proxy_options(proxy_opts);
-        }
-        opts
-    };
-
-    let repo = git2::Repository::init(cached_dir)?;
-    {
-        // A named remote, not an anonymous one: the cache-reuse path identifies
-        // a cached repo by `git remote get-url origin`.
-        let mut remote = repo.remote("origin", url)?;
-        let refspec = format!("+refs/tags/{tag}:refs/tags/{tag}");
-        remote.fetch(&[refspec.as_str()], Some(&mut fetch_opts()), None)?;
-    }
-    let commit = repo.revparse_single(&format!("refs/tags/{tag}^{{commit}}"))?;
-    repo.set_head_detached(commit.id())?;
-    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))?;
-    Ok(())
 }
 
 pub fn get_head_revision(repo_dir: &Path) -> Result<String> {
@@ -1190,30 +1066,7 @@ pub fn resolve_remote_revision(
     branch: Option<&str>,
     proxy_url: Option<&str>,
 ) -> Result<String> {
-    if let Ok(revision) = resolve_remote_revision_with_git(url, branch, proxy_url) {
-        return Ok(revision);
-    }
-
-    let repo = Repository::init_bare(
-        std::env::temp_dir().join(format!("skills-manager-remote-{}", uuid::Uuid::new_v4())),
-    )?;
-    let mut remote = repo.remote_anonymous(url)?;
-    let mut proxy_opts = git2::ProxyOptions::new();
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        proxy_opts.url(proxy);
-    }
-    let mut callbacks = git2::RemoteCallbacks::new();
-    git_credentials::install_git2_credentials(&mut callbacks, url);
-    remote.connect_auth(Direction::Fetch, Some(callbacks), Some(proxy_opts))?;
-    let refs = remote.list()?;
-
-    for wanted in candidate_ref_names(branch) {
-        if let Some(head) = refs.iter().find(|head| head.name() == wanted) {
-            return Ok(head.oid().to_string());
-        }
-    }
-
-    anyhow::bail!("Unable to resolve remote revision for {}", url)
+    resolve_remote_revision_with_git(url, branch, proxy_url)
 }
 
 /// Which `(revision, subpath)` pairs hold exactly the same directory at `head`.
@@ -1604,11 +1457,19 @@ fn list_remote_ref_names(url: &str, proxy_url: Option<&str>) -> Result<RemoteRef
     }
     let output = cmd
         .args(["ls-remote", "--heads", "--tags", url])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
         .output()
         .with_context(|| format!("Failed to list remote refs for {}", url))?;
 
     if !output.status.success() {
-        anyhow::bail!("git ls-remote exited with {}", output.status);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        if detail.is_empty() {
+            anyhow::bail!("git ls-remote exited with {}", output.status);
+        } else {
+            anyhow::bail!("git ls-remote exited with {}: {}", output.status, detail);
+        }
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1688,11 +1549,19 @@ fn resolve_remote_revision_with_git(
     cmd.args(["ls-remote", url]);
     cmd.args(&candidates);
     let output = cmd
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
         .output()
         .with_context(|| format!("Failed to query remote {}", url))?;
 
     if !output.status.success() {
-        anyhow::bail!("git ls-remote exited with {}", output.status);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        if detail.is_empty() {
+            anyhow::bail!("git ls-remote exited with {}", output.status);
+        } else {
+            anyhow::bail!("git ls-remote exited with {}: {}", output.status, detail);
+        }
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2028,47 +1897,81 @@ mod tests {
         assert_eq!(parsed.branch, None);
     }
 
-    // ── libgit2 tag clone (network; run with `-- --ignored`) ──
-
-    const TAG_REPO: &str = "https://github.com/xingkongliang/skills-manager.git";
-    const TAG_NAME: &str = "v1.36.0";
-    const TAG_COMMIT: &str = "824c51e1c09e64a0ace8cff893d7ec8b3e079959";
-
-    #[test]
-    #[ignore = "hits the network"]
-    fn libgit2_clones_a_tag_and_lands_on_its_commit() {
-        let tmp = tempdir().unwrap();
-        let dest = tmp.path().join("repo");
-        clone_tag_with_git2(TAG_REPO, TAG_NAME, &dest, None, None)
-            .expect("libgit2 must be able to clone a tag");
-        let repo = git2::Repository::open(&dest).unwrap();
-        assert_eq!(
-            repo.head().unwrap().peel_to_commit().unwrap().id().to_string(),
-            TAG_COMMIT
-        );
-        assert!(dest.join("package.json").exists(), "working tree checked out");
-    }
-
-    #[test]
-    #[ignore = "hits the network and mutates PATH; run alone"]
-    fn a_tag_installs_with_no_system_git_on_path() {
-        // The whole point of the git2 path: a machine without git. Emptying PATH
-        // makes every `git_command()` fail, so this exercises the real fallback
-        // wiring, not just the helper.
-        let original = std::env::var_os("PATH");
-        std::env::set_var("PATH", "");
-        let result = clone_repo_ref(TAG_REPO, Some(TAG_NAME), None, None);
-        match original {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
-
-        let dir = result.expect("a tag source must install without system git");
-        assert!(dir.join("package.json").exists());
-        cleanup_temp(&dir);
-    }
-
     // ── remote ref resolution ──
+
+    #[test]
+    fn resolve_remote_revision_surfaces_git_stderr_on_failure() {
+        let tmp = tempdir().unwrap();
+        let missing = tmp.path().join("does-not-exist.git");
+        let raw = missing.display().to_string().replace('\\', "/");
+        let url = if raw.starts_with('/') {
+            format!("file://{raw}")
+        } else {
+            format!("file:///{raw}")
+        };
+        let err = resolve_remote_revision(&url, None, None).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("git ls-remote exited with") && msg.contains("does not appear to be a git repository"),
+            "stderr must be preserved verbatim, got: {msg}"
+        );
+    }
+
+    fn create_local_shallow_clone_fixture(root: &Path) -> PathBuf {
+        let origin = root.join("origin");
+        fs::create_dir_all(&origin).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.email=t@e.c", "-c", "user.name=T"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&origin, &["init", "-b", "main"]);
+        fs::write(origin.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-m", "v1"]);
+
+        let cache = root.join("shallow_cache");
+        let raw = origin.display().to_string().replace('\\', "/");
+        let file_url = if raw.starts_with('/') {
+            format!("file://{raw}")
+        } else {
+            format!("file:///{raw}")
+        };
+        let cloned = Command::new("git")
+            .args(["clone", "--depth", "1", &file_url])
+            .arg(&cache)
+            .output()
+            .unwrap();
+        assert!(cloned.status.success());
+        cache
+    }
+
+    #[test]
+    fn materialize_cached_repo_clones_local_shallow_cache() {
+        let tmp = tempdir().unwrap();
+        let cache = create_local_shallow_clone_fixture(tmp.path());
+
+        let checkout = materialize_cached_repo(&cache, None).unwrap();
+        assert!(checkout.join("SKILL.md").is_file());
+        cleanup_temp(&checkout);
+    }
+
+    #[test]
+    fn git2_local_repobuilder_clone_works_without_default_features() {
+        let tmp = tempdir().unwrap();
+        let shallow_cache = create_local_shallow_clone_fixture(tmp.path());
+
+        let dest = tmp.path().join("dest");
+        git2::build::RepoBuilder::new()
+            .clone(shallow_cache.to_str().unwrap(), &dest)
+            .expect("local git2 clone must work with default-features = false");
+        assert!(dest.join("SKILL.md").is_file());
+    }
 
     #[test]
     fn candidate_refs_prefer_branch_then_peeled_tag_then_tag() {

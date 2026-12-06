@@ -208,7 +208,7 @@ pub(crate) fn run_round_blocking(store: &SkillStore) -> Outcome {
     if git_backup::raw_remote_url(&skills_dir).is_none() {
         return Outcome::Skipped("no remote");
     }
-    crate::commands::git_backup::sync_engine_pref(store);
+    crate::commands::git_backup::sync_proxy_pref(store);
 
     // Fail fast instead of queueing behind a user-initiated operation.
     let Ok(_lock) = RepoLock::acquire("auto backup") else {
