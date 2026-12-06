@@ -1182,5 +1182,25 @@
     "gotIt": "知道了",
     "fullChangelog": "查看完整更新日志",
     "close": "关闭"
+  },
+  "legacyMigration": {
+    "bannerTitle": "检测到现有的 Skills Manager 技能库",
+    "bannerBody": "在 {{path}} 发现 {{skills}} 个 Skill 与 {{presets}} 个 Preset。可通过只读快照安全导入到 Skills Master，不会改动旧版任何文件。",
+    "goToSettings": "前往迁移",
+    "dismiss": "不再提示",
+    "cardTitle": "从 Skills Manager 迁移",
+    "cardDesc": "以只读快照方式导入旧版的技能库、Preset、标签、项目记录、配置与 Git 备份凭据，旧版 Skills Manager 文件完全保留。",
+    "recheck": "重新检测",
+    "counts": "{{skills}} 个 Skill · {{presets}} 个 Preset",
+    "repointSymlinksLabel": "同时将 Agent 与项目符号链接切换至 Skills Master",
+    "repointSymlinksDesc": "默认不勾选，保留旧版 Skills Manager 对 Agent 目录的符号链接控制，便于安全双开共存测试。",
+    "nonEmptyDisabledHint": "仅在当前 Skills Master 技能库为空（0 个 Skill）时可用，以防止覆盖现有新数据。",
+    "coexistenceNotice": "迁移后将在 Skills Master 中自动关闭 Auto Backup，避免新旧双开时并发推送同一远端仓库。",
+    "confirmMessage": "确定从 Skills Manager 导入 {{skills}} 个 Skill 和 {{presets}} 个 Preset 到 Skills Master 吗？迁移完成后应用将自动重启生效。",
+    "migrateButton": "迁移并重启",
+    "migrating": "迁移中…",
+    "successRestarting": "已迁移 {{count}} 个 Skill，正在重启 Skills Master…",
+    "errorGeneric": "迁移失败。",
+    "notDetected": "未在本机检测到旧版 Skills Manager 技能库。"
   }
 }

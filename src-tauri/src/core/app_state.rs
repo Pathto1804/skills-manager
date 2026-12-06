@@ -59,6 +59,11 @@ pub fn initialize_cli_store() -> Result<Arc<SkillStore>> {
     initialize_store_inner(false, false).map(|(store, _)| store)
 }
 
+#[cfg(test)]
+pub(crate) fn initialize_store_for_test() -> Result<(Arc<SkillStore>, StartupTimings)> {
+    initialize_store_inner(true, true)
+}
+
 fn reindex_or_rebuild_metadata(store: &SkillStore) -> Result<()> {
     let Err(err) = sync_metadata::reindex_from_metadata(store) else {
         return Ok(());
@@ -135,6 +140,10 @@ fn initialize_store_inner(
 
     let step = Instant::now();
     central_repo::ensure_central_repo(allow_migration).context("Failed to create central repo")?;
+    if allow_migration {
+        central_repo::apply_staged_legacy_import_files()
+            .context("Failed to apply staged legacy migration files")?;
+    }
     timings.ensure_central_repo_ms = step.elapsed().as_millis();
 
     let db_path = central_repo::db_path();
@@ -165,6 +174,49 @@ fn initialize_store_inner(
                 if let Err(err) = central_repo::clear_repoint_from() {
                     central_repo::record_startup_error(format!(
                         "central repo: cannot clear the repoint marker ({err:#}); it will rerun"
+                    ));
+                }
+            }
+        }
+
+        if let Some((from, to, should_repoint_symlinks)) = central_repo::take_pending_legacy_import()
+        {
+            let mut done = true;
+            if let Err(err) = rebase_db_paths(&store, &from, &to) {
+                done = false;
+                central_repo::record_startup_error(format!(
+                    "legacy migration: rebasing DB paths failed ({err:#})"
+                ));
+            }
+            // Coexistence safety: never let both Skills Manager and Skills Master
+            // concurrently auto-push to the same remote backup repository.
+            if let Err(err) = store.set_setting("auto_backup_enabled", "false") {
+                done = false;
+                central_repo::record_startup_error(format!(
+                    "legacy migration: failed to disable auto_backup_enabled ({err:#})"
+                ));
+            }
+            if should_repoint_symlinks {
+                match repoint_symlinks(&store, &from, &to) {
+                    Ok(0) => {}
+                    Ok(_) => done = false,
+                    Err(err) => {
+                        done = false;
+                        central_repo::record_startup_error(format!(
+                            "legacy migration: repointing symlinks failed ({err:#})"
+                        ));
+                    }
+                }
+            } else if let Err(err) = store.clear_all_targets() {
+                done = false;
+                central_repo::record_startup_error(format!(
+                    "legacy migration: clearing legacy target records failed ({err:#})"
+                ));
+            }
+            if done {
+                if let Err(err) = central_repo::clear_pending_legacy_import() {
+                    central_repo::record_startup_error(format!(
+                        "legacy migration: cannot clear pending marker ({err:#}); it will rerun"
                     ));
                 }
             }
@@ -266,15 +318,31 @@ impl StartupTimings {
     }
 }
 
-/// After the library moved, point what still names the old location at the new
-/// one: DB paths, and the symlinks deployed into agent and project skills
-/// directories. Project deployments have no target records and startup sync
-/// only covers the active preset, so neither heals on its own. Only links that
-/// resolve into the old library are touched — never anything else in there.
-/// Returns how many links could not be inspected or repointed.
-fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usize> {
+fn strip_base_prefix(path: &Path, base: &Path) -> Option<PathBuf> {
+    let clean_path = dunce::simplified(path);
+    let clean_base = dunce::simplified(base);
+    if let Ok(rel) = clean_path.strip_prefix(clean_base) {
+        return Some(rel.to_path_buf());
+    }
+    if let Ok(canon_base) = clean_base.canonicalize() {
+        let canon_base = dunce::simplified(&canon_base);
+        if let Ok(rel) = clean_path.strip_prefix(canon_base) {
+            return Some(rel.to_path_buf());
+        }
+        if let Ok(canon_path) = clean_path.canonicalize() {
+            if let Ok(rel) = dunce::simplified(&canon_path).strip_prefix(canon_base) {
+                return Some(rel.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+/// Rewrite `skills.central_path`, `source_ref`, and `source_ref_resolved`
+/// records that still point under `from` so they point under `to`.
+pub(crate) fn rebase_db_paths(store: &SkillStore, from: &Path, to: &Path) -> Result<()> {
     let rebase = |path: &str| -> Option<String> {
-        let rel = Path::new(path).strip_prefix(from).ok()?;
+        let rel = strip_base_prefix(Path::new(path), from)?;
         Some(to.join(rel).to_string_lossy().to_string())
     };
     for mut skill in store.get_all_skills()? {
@@ -284,7 +352,7 @@ fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usiz
             changed = true;
         }
         for field in [&mut skill.source_ref, &mut skill.source_ref_resolved] {
-            if let Some(path) = field.as_deref().and_then(|p| rebase(p)) {
+            if let Some(path) = field.as_deref().and_then(rebase) {
                 *field = Some(path);
                 changed = true;
             }
@@ -293,7 +361,14 @@ fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usiz
             store.upsert_skill(&skill)?;
         }
     }
+    Ok(())
+}
 
+/// Repoint symlinks (and Windows junctions) in agent and project skills
+/// directories that resolve into `from` so they point into `to`.
+/// Only links that resolve into `from` are touched. Returns how many links
+/// could not be inspected or repointed.
+pub(crate) fn repoint_symlinks(store: &SkillStore, from: &Path, to: &Path) -> Result<usize> {
     // Recorded deployments by exact path (nested ones included), then every
     // entry of the agent and project skills roots, which also covers project
     // deployments — those have no records.
@@ -360,7 +435,7 @@ fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usiz
             Err(err) => Err(err),
         };
         let moved = pointee.and_then(|pointee| {
-            let Ok(rel) = pointee.strip_prefix(from) else {
+            let Some(rel) = strip_base_prefix(&pointee, from) else {
                 return Ok(None);
             };
             let moved = to.join(rel);
@@ -393,6 +468,17 @@ fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usiz
         }
     }
     Ok(failures)
+}
+
+/// After the library moved, point what still names the old location at the new
+/// one: DB paths, and the symlinks deployed into agent and project skills
+/// directories. Project deployments have no target records and startup sync
+/// only covers the active preset, so neither heals on its own. Only links that
+/// resolve into the old library are touched — never anything else in there.
+/// Returns how many links could not be inspected or repointed.
+fn repoint_after_move(store: &SkillStore, from: &Path, to: &Path) -> Result<usize> {
+    rebase_db_paths(store, from, to)?;
+    repoint_symlinks(store, from, to)
 }
 
 #[cfg(test)]

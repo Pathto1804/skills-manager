@@ -4,8 +4,15 @@ use std::sync::Arc;
 use tauri::{Manager, State};
 
 use crate::core::{
-    central_repo, error::AppError, file_manager, log_sanitize, scenario_service,
-    skill_store::SkillStore, skillssh_api,
+    central_repo,
+    error::AppError,
+    file_manager,
+    legacy_migration::{
+        self, LegacyInstallInfo, LegacyMigrationOptions, LegacyMigrationResult,
+    },
+    log_sanitize, scenario_service,
+    skill_store::SkillStore,
+    skillssh_api,
 };
 
 #[derive(serde::Serialize)]
@@ -789,6 +796,27 @@ pub async fn hide_to_tray(
     #[cfg(not(target_os = "macos"))]
     let _ = app;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn detect_legacy_skills_manager(
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<LegacyInstallInfo, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || legacy_migration::detect_legacy_install(&store))
+        .await?
+}
+
+#[tauri::command]
+pub async fn migrate_from_legacy_skills_manager(
+    options: LegacyMigrationOptions,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<LegacyMigrationResult, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        legacy_migration::prepare_legacy_migration(&store, options)
+    })
+    .await?
 }
 
 fn version_gt(a: &str, b: &str) -> bool {

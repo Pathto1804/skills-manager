@@ -55,3 +55,14 @@
   3. **Updater 签名公钥说明（已知待办）**：
      - `src-tauri/tauri.conf.json` 当前暂时沿用上游占位 `plugins.updater.pubkey`；在维护者生成并替换自有的 minisign 公私钥对与 CI 签名 Secret 前，应用内自动更新签名校验不会生效，但不影响本地运行与手动检查/跳转 Releases。
 - **影响文件**：`package.json`、`package-lock.json`、`index.html`、`README.md`、`AGENTS.md`、`skills/manage-skills/SKILL.md`、`scripts/{prepare-release,run-rust-cli}.mjs`、`.github/workflows/release.yml`、`.github/ISSUE_TEMPLATE/{bug_report.md,config.yml}`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`、`src-tauri/src/bin/skills-master-cli.rs`（原 `skills-manager-cli.rs`）、`src-tauri/src/{lib.rs,commands/{settings,skills}.rs,core/{central_repo,repo_lock,cli_bridge,git_credentials,git_backup,git_fetcher,github_api,skillssh_api,well_known,sync_engine,merge/apply}.rs}`、`src/{components/{AgentControlSetupCard,Sidebar,WhatsNewDialog}.tsx,context/AppContext.tsx,hooks/useSkillViewMode.ts,views/{Backup,MySkills.test,ProjectDetail,Settings}.tsx,i18n/{en,zh,zh-TW,es,ko}.json}`、`codewiki/{README,architecture,modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-005] 2026-12-06 — 新增面向旧版 `Skills Manager` 的非破坏性在线快照迁移功能
+
+- **背景**：用户在共存隔离基础上需要将既有 `Skills Manager` 中的技能库、预设、标签、项目、加密配置及 OS Keychain Git 备份凭据平滑导入 `Skills Master`，同时要求不修改旧版任何文件、支持旧版后台运行中（WAL 模式）直接迁移，并在过渡期防止双开冲突。
+- **决策**：
+  1. **只读探测与两步原子切换**：新增 `core/legacy_migration.rs` 与 IPC 命令 `detect_legacy_skills_manager`、`migrate_from_legacy_skills_manager`。迁移阶段只读打开旧版 `skills-manager.db` 并执行 `VACUUM INTO '<new_base>/skills-master.db.migrated'`、复制 `skills/`、`scenarios/`、`.secret.key.migrated` 与 Keychain 凭据，写入 `pending_legacy_import` 后重启；重启时在打开 `SkillStore` 前原子替换 DB 与 `.secret.key`，彻底规避 Windows 下替换已打开 SQLite 句柄冲突。
+  2. **共享路径改写与共存安全防线**：将 `app_state::repoint_after_move` 拆分为可复用的 `rebase_db_paths` 与 `repoint_symlinks`（通过 `dunce::simplified` + 规范路径兼容 Windows junction 与 Unix symlink）。导入后强制写入 `auto_backup_enabled = "false"`；默认 `repoint_symlinks = false` 时清空 `skill_targets` 并不触碰任何现有 Agent/项目符号链接（依托 `ReplacePolicy::NoClobber` 防止启动同步误覆写旧版链接），勾选后才执行切流重指。
+  3. **显式引导、禁止静默迁移**：新增 `LegacyMigrationBanner`（空库且旧版存在技能时在 Dashboard / MySkills 展示，关闭状态存 `localStorage["skills-master.legacyMigrationBannerDismissed"]`）与 Settings 迁移卡片（仅在当前库为 0 skills 时启用迁移按钮）。
+- **影响文件**：`src-tauri/src/core/{legacy_migration.rs,mod.rs,central_repo.rs,app_state.rs,skill_store.rs,git_credentials.rs}`、`src-tauri/src/{commands/settings.rs,lib.rs}`、`src/{lib/tauri.ts,components/LegacyMigrationBanner.tsx,views/{Dashboard,MySkills,Settings}.tsx,i18n/{en,zh}.json}`、`codewiki/{architecture,modules,data-and-sync-flows,fork-decisions}.md`。

@@ -30,6 +30,7 @@ import {
   ChevronRight,
   GripVertical,
   Sparkles,
+  FolderInput,
 } from "lucide-react";
 import {
   DndContext,
@@ -54,7 +55,7 @@ import { listen } from "@tauri-apps/api/event";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { check as checkUpdater } from "@tauri-apps/plugin-updater";
 import { open as dialogOpen, confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { cn, compactHomePath } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useThemeContext } from "../context/ThemeContext";
@@ -154,7 +155,8 @@ function AgentGroupDnd({ items, sensors, dragLabel, onDragEnd, renderAgentCard }
 export function Settings() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { tools, refreshTools, refreshManagedSkills, openHelp, appUpdate, refreshAppUpdate } = useApp();
+  const location = useLocation();
+  const { tools, managedSkills, refreshTools, refreshManagedSkills, openHelp, appUpdate, refreshAppUpdate } = useApp();
   const [togglingTools, setTogglingTools] = useState<Set<string>>(new Set());
   const { theme, setTheme } = useThemeContext();
   const [syncMode, setSyncMode] = useState("symlink");
@@ -206,6 +208,11 @@ export function Settings() {
   const [addingCustom, setAddingCustom] = useState(false);
   const [editingIconFor, setEditingIconFor] = useState<string | null>(null);
   const [showMoreAgents, setShowMoreAgents] = useState(false);
+  // Legacy Skills Manager migration
+  const [legacyInfo, setLegacyInfo] = useState<api.LegacyInstallInfo | null>(null);
+  const [checkingLegacy, setCheckingLegacy] = useState(false);
+  const [repointSymlinks, setRepointSymlinks] = useState(false);
+  const [migratingLegacy, setMigratingLegacy] = useState(false);
 
   const GITHUB_URL = "https://github.com/Pathto1804/skills-manager";
   const WEBSITE_URL = "https://skillsmanager.dev";
@@ -352,6 +359,31 @@ export function Settings() {
     api.getCentralRepoWarnings().then(setRepoWarnings).catch(() => {});
     getVersion().then(setAppVersion).catch(() => {});
   }, []);
+
+  const refreshLegacyInfo = useCallback(async () => {
+    setCheckingLegacy(true);
+    try {
+      const info = await api.detectLegacySkillsManager();
+      setLegacyInfo(info);
+    } catch {
+      setLegacyInfo(null);
+    } finally {
+      setCheckingLegacy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLegacyInfo();
+  }, [refreshLegacyInfo, managedSkills.length]);
+
+  useEffect(() => {
+    if (location.hash === "#legacy-migration") {
+      document.getElementById("legacy-migration")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [location.hash]);
 
   useEffect(() => {
     if (!appVersion) return;
@@ -1467,6 +1499,132 @@ export function Settings() {
                     ))}
                   </div>
                 </div>
+              )}
+            </div>
+
+            {/* Migrate from Skills Manager */}
+            <div id="legacy-migration" className="space-y-3 px-5 py-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h3 className="flex items-center gap-2 text-[14px] font-semibold text-primary">
+                    <FolderInput className="h-4 w-4 text-accent" />
+                    {t("legacyMigration.cardTitle")}
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-muted">
+                    {t("legacyMigration.cardDesc")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshLegacyInfo()}
+                  disabled={checkingLegacy || migratingLegacy}
+                  className={`${actionButtonClass} text-muted hover:text-secondary`}
+                >
+                  <RefreshCw className={cn("h-3 w-3", checkingLegacy && "animate-spin")} />
+                  {t("legacyMigration.recheck")}
+                </button>
+              </div>
+
+              {legacyInfo?.detected ? (
+                <div className="space-y-3 rounded-xl border border-border-subtle bg-background p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <span className="font-mono text-secondary">
+                      {legacyInfo.legacy_base_dir
+                        ? compactHomePath(legacyInfo.legacy_base_dir)
+                        : "~/.skills-manager"}
+                    </span>
+                    <span className="rounded-full bg-surface-hover px-2.5 py-0.5 text-[11px] font-medium text-secondary">
+                      {t("legacyMigration.counts", {
+                        skills: legacyInfo.skill_count,
+                        presets: legacyInfo.preset_count,
+                      })}
+                    </span>
+                  </div>
+
+                  {legacyInfo.detection_warning && (
+                    <p className="text-[12px] text-amber-700 dark:text-amber-300">
+                      {legacyInfo.detection_warning}
+                    </p>
+                  )}
+
+                  <label className="flex cursor-pointer items-start gap-2.5 text-[13px] text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={repointSymlinks}
+                      onChange={(e) => setRepointSymlinks(e.target.checked)}
+                      disabled={migratingLegacy || !legacyInfo.current_library_empty}
+                      className="mt-0.5 h-4 w-4 rounded-md border-border accent-accent"
+                    />
+                    <span>
+                      <span className="font-medium text-primary">
+                        {t("legacyMigration.repointSymlinksLabel")}
+                      </span>
+                      <span className="mt-0.5 block text-[12px] text-muted">
+                        {t("legacyMigration.repointSymlinksDesc")}
+                      </span>
+                    </span>
+                  </label>
+
+                  {!legacyInfo.current_library_empty && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[12px] text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{t("legacyMigration.nonEmptyDisabledHint")}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[12px] text-muted">
+                      {t("legacyMigration.coexistenceNotice")}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!legacyInfo.current_library_empty || migratingLegacy}
+                      onClick={async () => {
+                        const confirmed = await dialogConfirm(
+                          t("legacyMigration.confirmMessage", {
+                            skills: legacyInfo.skill_count,
+                            presets: legacyInfo.preset_count,
+                          })
+                        );
+                        if (!confirmed) return;
+                        setMigratingLegacy(true);
+                        try {
+                          const res = await api.migrateFromLegacySkillsManager({
+                            repoint_symlinks: repointSymlinks,
+                          });
+                          if (res.warnings.length > 0) {
+                            toast.warning(res.warnings.join(" "));
+                          }
+                          toast.success(
+                            t("legacyMigration.successRestarting", {
+                              count: res.copied_skills_count,
+                            })
+                          );
+                          await api.restartApp();
+                        } catch (e) {
+                          toast.error(getErrorMessage(e, t("legacyMigration.errorGeneric")));
+                          setMigratingLegacy(false);
+                        }
+                      }}
+                      className="app-button-primary h-[34px] disabled:opacity-50"
+                    >
+                      {migratingLegacy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FolderInput className="h-3.5 w-3.5" />
+                      )}
+                      {migratingLegacy
+                        ? t("legacyMigration.migrating")
+                        : t("legacyMigration.migrateButton")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[12px] text-muted">
+                  {legacyInfo
+                    ? t("legacyMigration.notDetected")
+                    : t("common.loading")}
+                </p>
               )}
             </div>
 

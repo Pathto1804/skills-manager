@@ -4,6 +4,7 @@ import { Layers, CheckCircle2, Bot, Plus, Download, AlertTriangle } from "lucide
 import { useTranslation } from "react-i18next";
 import { useApp } from "../context/AppContext";
 import { AgentControlSetupCard } from "../components/AgentControlSetupCard";
+import { LegacyMigrationBanner } from "../components/LegacyMigrationBanner";
 
 export function Dashboard() {
   const { t } = useTranslation();
@@ -48,6 +49,8 @@ export function Dashboard() {
           })}
         </p>
       </div>
+
+      <LegacyMigrationBanner />
 
       <AgentControlSetupCard />
 
