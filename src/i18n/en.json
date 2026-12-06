@@ -1182,5 +1182,25 @@
     "gotIt": "Got it",
     "fullChangelog": "Full changelog",
     "close": "Close"
+  },
+  "legacyMigration": {
+    "bannerTitle": "Existing Skills Manager library detected",
+    "bannerBody": "Found {{skills}} skill(s) and {{presets}} preset(s) at {{path}}. Import a read-only copy into Skills Master without touching your existing setup.",
+    "goToSettings": "Go to Migration",
+    "dismiss": "Dismiss",
+    "cardTitle": "Migrate from Skills Manager",
+    "cardDesc": "Import your skills, presets, tags, projects, settings, and backup credentials via a read-only snapshot. Your existing Skills Manager files remain untouched.",
+    "recheck": "Re-check",
+    "counts": "{{skills}} skill(s) · {{presets}} preset(s)",
+    "repointSymlinksLabel": "Also switch Agent & Project symlinks to Skills Master",
+    "repointSymlinksDesc": "Leave unchecked to keep Skills Manager controlling active agent folders for safe side-by-side testing.",
+    "nonEmptyDisabledHint": "Only available when the current Skills Master library is empty (0 skills), to avoid overwriting existing data.",
+    "coexistenceNotice": "Auto Backup will be turned off in Skills Master after migration to prevent concurrent remote pushes.",
+    "confirmMessage": "Import {{skills}} skill(s) and {{presets}} preset(s) from Skills Manager into Skills Master? The app will restart to apply the migrated database.",
+    "migrateButton": "Migrate & Restart",
+    "migrating": "Migrating…",
+    "successRestarting": "Migrated {{count}} skill(s). Restarting Skills Master…",
+    "errorGeneric": "Migration failed.",
+    "notDetected": "No existing Skills Manager library was detected on this machine."
   }
 }

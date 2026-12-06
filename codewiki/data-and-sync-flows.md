@@ -50,3 +50,17 @@
 ## 5. 更新保护（`held_back_removals`）
 
 - Git/本地更新会整体替换技能目录；若检测到新版本缺少旧目录中已有的文件，则中止替换并上报受保护文件路径（GUI 弹窗确认，CLI 拒绝自动覆写），防止用户本地附加文件被静默删除。
+
+## 6. 从旧版 `Skills Manager` 非破坏性迁移流（`legacy_migration.rs`）
+
+1. **只读探测（`detect_legacy_skills_manager`）**：读取 `<config_dir>/skills-manager/repo-config.json`（缺失或损坏时回退 `~/.skills-manager`），以 `SQLITE_OPEN_READ_ONLY`（`busy_timeout=5000`）查询 `skills` / `scenarios` 数量，不写入旧版目录。
+2. **预暂存快照（`migrate_from_legacy_skills_manager`）**：
+   - 校验目标库为空（0 skills）且源/目标非同一规范路径后获取 `RepoLock`；
+   - 只读复制 `skills/`（含 `.skills-manager/` 与 `.git/`）、`scenarios/` 与 `.secret.key.migrated` 到新库目录；
+   - 在只读连接上执行 `VACUUM INTO '<new_base>/skills-master.db.migrated'`（支持旧版 WAL 运行中在线一致性快照）；
+   - 解密旧 `git_backup_remote_url` 并通过 `git_credentials::copy_legacy_credential` 将凭据从 `skills-manager-git-backup` 复制到 `skills-master-git-backup`；
+   - 在 `skills-master/repo-config.json` 写入 `pending_legacy_import` 标记后触发受控重启。
+3. **重启首阶段原子切换与共存防线（`app_state.rs`）**：
+   - 在 `SkillStore::new` 打开之前原子替换 `skills-master.db`（清理旧 `-wal`/`-shm`）与 `.secret.key`；
+   - 打开并自动迁移 DB Schema 后，执行 `rebase_db_paths` 将 `central_path` / `source_ref` / `source_ref_resolved` 改写为新库路径，并强制设置 `auto_backup_enabled = "false"`；
+   - `repoint_symlinks == false` 时清空 `skill_targets` 并保持旧版 Agent/项目符号链接原封不动（`NoClobber` 防误覆写）；`repoint_symlinks == true` 时调用 `repoint_symlinks` 仅重指指向旧库的链接，不动外部链接。

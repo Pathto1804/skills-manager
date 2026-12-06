@@ -547,6 +547,12 @@ impl SkillStore {
         Ok(())
     }
 
+    pub fn clear_all_targets(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM skill_targets", [])?;
+        Ok(())
+    }
+
     // ── Discovered Skills ──
 
     pub fn clear_discovered(&self) -> Result<()> {

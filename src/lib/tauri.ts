@@ -502,6 +502,37 @@ export const getCentralRepoWarnings = () =>
 export const setCentralRepoPath = (path?: string | null) =>
   invoke<string>("set_central_repo_path", { path: path ?? null });
 
+export interface LegacyInstallInfo {
+  detected: boolean;
+  legacy_base_dir: string | null;
+  has_db: boolean;
+  has_skills_dir: boolean;
+  skill_count: number;
+  preset_count: number;
+  current_library_empty: boolean;
+  detection_warning: string | null;
+}
+
+export interface LegacyMigrationOptions {
+  repoint_symlinks: boolean;
+}
+
+export interface LegacyMigrationResult {
+  legacy_base_dir: string;
+  target_base_dir: string;
+  copied_skills_count: number;
+  auto_backup_disabled: boolean;
+  keychain_credential_copied: boolean;
+  warnings: string[];
+  restart_required: boolean;
+}
+
+export const detectLegacySkillsManager = () =>
+  invoke<LegacyInstallInfo>("detect_legacy_skills_manager");
+
+export const migrateFromLegacySkillsManager = (options: LegacyMigrationOptions) =>
+  invoke<LegacyMigrationResult>("migrate_from_legacy_skills_manager", { options });
+
 export const appExit = () => invoke<void>("app_exit");
 
 export const hideToTray = () => invoke<void>("hide_to_tray");

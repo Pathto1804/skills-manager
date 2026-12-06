@@ -19,6 +19,9 @@ static STARTUP_ERROR_LOG: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 /// without touching the real user config.
 #[cfg(test)]
 static CONFIG_PATH_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+/// Test-only redirection of legacy `skills-manager/repo-config.json`.
+#[cfg(test)]
+static LEGACY_CONFIG_PATH_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn push_startup_warning(code: &str) {
     let mut warnings = STARTUP_WARNINGS
@@ -79,6 +82,12 @@ pub(crate) fn test_base_dir_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingLegacyImport {
+    pub legacy_base_dir: String,
+    pub repoint_symlinks: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct RepoPathConfig {
     repo_path: Option<String>,
@@ -88,6 +97,10 @@ struct RepoPathConfig {
     /// this is cleared (see [`take_repoint_from`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repoint_from: Option<String>,
+    /// Legacy `Skills Manager` import staged for atomic swap & path rebase on
+    /// restart. Cleared once path rebase and optional symlink cutover succeed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_legacy_import: Option<PendingLegacyImport>,
 }
 
 fn default_base_dir() -> PathBuf {
@@ -113,6 +126,21 @@ pub fn home_base_dir() -> PathBuf {
         .join(".skills-master")
 }
 
+/// Legacy `~/.skills-manager` default base directory, honoring test home overrides.
+pub(crate) fn legacy_home_base_dir() -> PathBuf {
+    if let Some(path) = HOME_DIR_OVERRIDE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap()
+        .clone()
+    {
+        return path.join(".skills-manager");
+    }
+    dirs::home_dir()
+        .expect("Cannot determine home directory")
+        .join(".skills-manager")
+}
+
 #[cfg(test)]
 pub(crate) fn set_test_home_dir_override(path: Option<PathBuf>) {
     *HOME_DIR_OVERRIDE
@@ -124,6 +152,14 @@ pub(crate) fn set_test_home_dir_override(path: Option<PathBuf>) {
 #[cfg(test)]
 pub(crate) fn set_test_config_path_override(path: Option<PathBuf>) {
     *CONFIG_PATH_OVERRIDE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap() = path;
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_legacy_config_path_override(path: Option<PathBuf>) {
+    *LEGACY_CONFIG_PATH_OVERRIDE
         .get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap() = path;
@@ -143,6 +179,63 @@ fn config_file_path() -> PathBuf {
         .unwrap_or_else(default_base_dir)
         .join("skills-master")
         .join(CONFIG_FILE_NAME)
+}
+
+pub(crate) fn legacy_config_file_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = LEGACY_CONFIG_PATH_OVERRIDE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap()
+        .clone()
+    {
+        return path;
+    }
+    dirs::config_dir()
+        .unwrap_or_else(legacy_home_base_dir)
+        .join("skills-manager")
+        .join(CONFIG_FILE_NAME)
+}
+
+/// Resolve the legacy `Skills Manager` central library directory without
+/// modifying any files on disk. Falls back to `~/.skills-manager` if config
+/// is missing or unreadable (returning an optional warning in the latter case).
+pub(crate) fn resolve_legacy_base_dir() -> (PathBuf, Option<String>) {
+    let cfg_path = legacy_config_file_path();
+    match load_config_state_from(&cfg_path) {
+        ConfigState::Missing => (legacy_home_base_dir(), None),
+        ConfigState::Invalid(detail) => (
+            legacy_home_base_dir(),
+            Some(format!(
+                "Legacy config is unreadable ({detail}); checked default ~/.skills-manager"
+            )),
+        ),
+        ConfigState::Valid(config) => {
+            if let Some(source) = config
+                .pending_migration_from
+                .as_deref()
+                .and_then(|p| normalize_path(p).ok())
+            {
+                if source.is_dir() {
+                    return (source, None);
+                }
+            }
+            if let Some(raw) = config.repo_path.as_deref() {
+                match normalize_path(raw) {
+                    Ok(path) => return (path, None),
+                    Err(err) => {
+                        return (
+                            legacy_home_base_dir(),
+                            Some(format!(
+                                "Legacy config repo_path {raw:?} is invalid ({err}); checked default ~/.skills-manager"
+                            )),
+                        );
+                    }
+                }
+            }
+            (legacy_home_base_dir(), None)
+        }
+    }
 }
 
 /// Distinguishes "no config file" (normal fresh install) from "config file
@@ -190,7 +283,7 @@ fn save_config(config: &RepoPathConfig) -> Result<()> {
     Ok(())
 }
 
-fn normalize_path(raw: &str) -> Result<PathBuf> {
+pub(crate) fn normalize_path(raw: &str) -> Result<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("Path cannot be empty"));
@@ -280,7 +373,7 @@ pub fn pending_base_dir() -> Option<PathBuf> {
 /// Whether an explicit runtime base-dir override is active (CLI `--skills-root`
 /// / `--path`). Startup migration is skipped when it is — the caller chose a
 /// specific library and the app's shared pending-migration marker doesn't apply.
-fn base_dir_override_active() -> bool {
+pub(crate) fn base_dir_override_active() -> bool {
     BASE_DIR_OVERRIDE
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -485,7 +578,7 @@ fn directory_has_entries(path: &Path) -> Result<bool> {
     Ok(fs::read_dir(path)?.next().is_some())
 }
 
-fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
+pub(crate) fn copy_dir_recursive(source: &Path, target: &Path) -> Result<()> {
     for entry in WalkDir::new(source) {
         let entry = entry?;
         let relative = entry.path().strip_prefix(source)?;
@@ -630,7 +723,7 @@ fn is_within(target: &Path, source: &Path) -> bool {
 /// comparison when either side can't be canonicalized (e.g. the target does not
 /// exist yet), so a purely cosmetic difference (case, `8.3` names, a symlink)
 /// isn't mistaken for a real relocation.
-fn paths_are_same_dir(a: &Path, b: &Path) -> bool {
+pub(crate) fn paths_are_same_dir(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -877,6 +970,84 @@ pub fn clear_repoint_from() -> Result<()> {
     let mut config = load_config();
     if config.repoint_from.take().is_some() {
         save_config(&config)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_pending_legacy_import(pending: PendingLegacyImport) -> Result<()> {
+    let mut config = load_config();
+    config.pending_legacy_import = Some(pending);
+    save_config(&config)
+}
+
+pub(crate) fn take_pending_legacy_import() -> Option<(PathBuf, PathBuf, bool)> {
+    if base_dir_override_active() {
+        return None;
+    }
+    let config = load_config();
+    let pending = config.pending_legacy_import?;
+    let from = normalize_path(&pending.legacy_base_dir).ok()?;
+    Some((from, base_dir(), pending.repoint_symlinks))
+}
+
+pub(crate) fn clear_pending_legacy_import() -> Result<()> {
+    let mut config = load_config();
+    if config.pending_legacy_import.take().is_some() {
+        save_config(&config)?;
+    }
+    Ok(())
+}
+
+/// Swap staged legacy import artifacts (`skills-master.db.migrated` and
+/// `.secret.key.migrated`) into place before `SkillStore::new` opens SQLite.
+pub(crate) fn apply_staged_legacy_import_files() -> Result<()> {
+    if base_dir_override_active() {
+        return Ok(());
+    }
+    let base = base_dir();
+    let staged_db = base.join("skills-master.db.migrated");
+    if staged_db.is_file() {
+        let live_db = db_path();
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = base.join(format!("skills-master.db{suffix}"));
+            if sidecar.exists() {
+                let _ = fs::remove_file(&sidecar);
+            }
+        }
+        if live_db.exists() {
+            fs::remove_file(&live_db).with_context(|| {
+                format!("Failed to remove existing {} before legacy DB swap", live_db.display())
+            })?;
+        }
+        fs::rename(&staged_db, &live_db).with_context(|| {
+            format!(
+                "Failed to promote staged legacy DB {} to {}",
+                staged_db.display(),
+                live_db.display()
+            )
+        })?;
+    }
+
+    let staged_key = base.join(".secret.key.migrated");
+    if staged_key.is_file() {
+        let live_key = base.join(".secret.key");
+        if live_key.exists() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&live_key, fs::Permissions::from_mode(0o600));
+            }
+            fs::remove_file(&live_key).with_context(|| {
+                format!("Failed to remove existing {} before legacy key swap", live_key.display())
+            })?;
+        }
+        fs::rename(&staged_key, &live_key).with_context(|| {
+            format!(
+                "Failed to promote staged legacy key {} to {}",
+                staged_key.display(),
+                live_key.display()
+            )
+        })?;
     }
     Ok(())
 }

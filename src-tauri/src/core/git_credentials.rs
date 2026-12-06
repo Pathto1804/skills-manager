@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use super::central_repo;
 
 const KEYRING_SERVICE: &str = "skills-master-git-backup";
+const LEGACY_KEYRING_SERVICE: &str = "skills-manager-git-backup";
 
 /// Environment variable names consumed by the askpass script. The script
 /// itself contains no secrets — it just echoes these back to git.
@@ -91,37 +92,100 @@ pub fn https_host(url: &str) -> Option<String> {
     Some(host.to_ascii_lowercase())
 }
 
-fn keyring_entry(host: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, host).context("Failed to open keychain entry")
+#[cfg(test)]
+fn mock_store() -> &'static std::sync::Mutex<Option<std::collections::HashMap<(String, String), String>>> {
+    static STORE: std::sync::OnceLock<
+        std::sync::Mutex<Option<std::collections::HashMap<(String, String), String>>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-pub fn store_credential(host: &str, cred: &RemoteCredential) -> Result<()> {
-    let payload = serde_json::to_string(cred)?;
-    keyring_entry(host)?
-        .set_password(&payload)
-        .with_context(|| format!("Failed to store git credential for {host} in OS keychain"))?;
-    log::info!("git credentials: stored credential for {host} in OS keychain");
-    Ok(())
-}
-
-pub fn load_credential(host: &str) -> Result<Option<RemoteCredential>> {
-    match keyring_entry(host)?.get_password() {
-        Ok(payload) => Ok(Some(serde_json::from_str(&payload).with_context(|| {
-            format!("Corrupted keychain entry for {host}")
-        })?)),
+fn keyring_get_raw(service: &str, host: &str) -> Result<Option<String>> {
+    #[cfg(test)]
+    if let Some(map) = mock_store().lock().unwrap().as_ref() {
+        return Ok(map.get(&(service.to_string(), host.to_string())).cloned());
+    }
+    let entry = keyring::Entry::new(service, host).context("Failed to open keychain entry")?;
+    match entry.get_password() {
+        Ok(payload) => Ok(Some(payload)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e).with_context(|| format!("Failed to read git credential for {host}")),
     }
 }
 
-pub fn delete_credential(host: &str) -> Result<()> {
-    match keyring_entry(host)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {
-            log::info!("git credentials: removed credential for {host}");
-            Ok(())
-        }
+fn keyring_set_raw(service: &str, host: &str, payload: &str) -> Result<()> {
+    #[cfg(test)]
+    if let Some(map) = mock_store().lock().unwrap().as_mut() {
+        map.insert((service.to_string(), host.to_string()), payload.to_string());
+        return Ok(());
+    }
+    let entry = keyring::Entry::new(service, host).context("Failed to open keychain entry")?;
+    entry
+        .set_password(payload)
+        .with_context(|| format!("Failed to store git credential for {host} in OS keychain"))
+}
+
+fn keyring_delete_raw(service: &str, host: &str) -> Result<()> {
+    #[cfg(test)]
+    if let Some(map) = mock_store().lock().unwrap().as_mut() {
+        map.remove(&(service.to_string(), host.to_string()));
+        return Ok(());
+    }
+    let entry = keyring::Entry::new(service, host).context("Failed to open keychain entry")?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e).with_context(|| format!("Failed to delete git credential for {host}")),
     }
+}
+
+pub fn store_credential(host: &str, cred: &RemoteCredential) -> Result<()> {
+    let payload = serde_json::to_string(cred)?;
+    keyring_set_raw(KEYRING_SERVICE, host, &payload)?;
+    log::info!("git credentials: stored credential for {host} in OS keychain");
+    Ok(())
+}
+
+pub fn load_credential(host: &str) -> Result<Option<RemoteCredential>> {
+    let Some(payload) = keyring_get_raw(KEYRING_SERVICE, host)? else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_str(&payload).with_context(|| {
+        format!("Corrupted keychain entry for {host}")
+    })?))
+}
+
+pub fn delete_credential(host: &str) -> Result<()> {
+    keyring_delete_raw(KEYRING_SERVICE, host)?;
+    log::info!("git credentials: removed credential for {host}");
+    Ok(())
+}
+
+/// Read a credential for `host` from the legacy `skills-manager-git-backup`
+/// keychain namespace and copy it into `skills-master-git-backup` without
+/// modifying or deleting the legacy entry. Returns `Ok(true)` if copied,
+/// `Ok(false)` if no legacy entry exists for `host`.
+pub fn copy_legacy_credential(host: &str) -> Result<bool> {
+    let Some(payload) = keyring_get_raw(LEGACY_KEYRING_SERVICE, host)? else {
+        return Ok(false);
+    };
+    let cred: RemoteCredential = serde_json::from_str(&payload)
+        .with_context(|| format!("Corrupted legacy keychain entry for {host}"))?;
+    store_credential(host, &cred)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+pub(crate) fn store_legacy_credential_for_test(host: &str, cred: &RemoteCredential) -> Result<()> {
+    let payload = serde_json::to_string(cred)?;
+    keyring_set_raw(LEGACY_KEYRING_SERVICE, host, &payload)
+}
+
+#[cfg(test)]
+pub(crate) fn load_legacy_credential_for_test(host: &str) -> Result<Option<RemoteCredential>> {
+    let Some(payload) = keyring_get_raw(LEGACY_KEYRING_SERVICE, host)? else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_str(&payload)?))
 }
 
 /// The askpass script git invokes for username/password prompts. Static
@@ -201,6 +265,7 @@ pub fn credential_env_for_url(url: &str) -> Vec<(String, String)> {
 pub(crate) fn use_mock_keyring() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
+        *mock_store().lock().unwrap() = Some(std::collections::HashMap::new());
         keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
     });
 }
