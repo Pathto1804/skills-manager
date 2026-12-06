@@ -1,0 +1,61 @@
+# 系统架构与运行生命周期
+
+## 1. 整体分层
+
+Skills Manager 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构，共享同一份 Rust `app_lib` 核心库与本地持久化状态：
+
+```text
++-----------------------------------+     +-----------------------------------+
+| React 19 + TS Frontend (src/)     |     | skills-manager-cli (bin/)         |
+| Views / Context / i18n / Tailwind |     | clap subcommands + --json / --root|
++-----------------+-----------------+     +-----------------+-----------------+
+                  | Tauri invoke(...)                       | Rust direct call
+                  v                                         v
++-----------------------------------------------------------------------------+
+| Commands Layer (src-tauri/src/commands/)                                    |
+| skills / sync / presets / projects / tools / agent_workspace / scan / ...   |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++-----------------------------------------------------------------------------+
+| Shared Core (src-tauri/src/core/)                                           |
+| app_state | skill_store | sync_metadata | sync_engine | scenario_service    |
+| installer | tool_adapters | git_backup / auto_backup / merge | file_watcher |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++-----------------------------------------------------------------------------+
+| Local Persistence (~/.skills-manager or relocated base_dir)                 |
+| SQLite DB (WAL) | skills/ | .skills-manager/ (metadata) | bin/ (CLI bridge) |
++-----------------------------------------------------------------------------+
+```
+
+## 2. 桌面端启动生命周期（`src-tauri/src/lib.rs`）
+
+1. **存储与状态初始化（Builder 之前）**：
+   - 调用 `core::app_state::initialize_store()` 完成仓库路径解析、SQLite 打开与迁移、旧 tool key 迁移、仓库迁移路径重指、`.skills-manager/` 元数据重索引与启动同步。
+   - 此时 `tauri_plugin_log` 尚未安装，耗时统计保存在 `StartupTimings`，关键错误暂存于 `central_repo::record_startup_error`，待 `setup` 阶段再统一写入日志。
+2. **Tauri Builder 与插件注册**：
+   - 管理 `Arc<SkillStore>` 与 `InstallCancelRegistry` 状态。
+   - 注册 `single-instance`、`dialog`、`shell`、`opener`、`clipboard-manager`、`updater`、`window-state`。
+3. **`setup()` 后台与窗口初始化**：
+   - 安装 `tauri_plugin_log` 与 `panic_log` 钩子，刷新启动计时和 `take_startup_errors()`。
+   - 异步 `spawn_blocking` 执行：
+     - `backfill_stranded_agent_targets`：补全历史孤立部署记录。
+     - `cli_bridge::ensure_bridge`：将随包 `skills-manager-cli` 复制到 `~/.skills-manager/bin/`，验证 `--version` 后写入 `.version` 校验文件。
+     - `merge::recover_on_startup`：恢复中断的三方对象合并状态。
+     - `migrate_embedded_credentials`：将备份远端 URL 中嵌入的凭据迁移至 OS Keychain。
+   - 按配置创建系统托盘（支持预设快捷切换、更新检查、打开目录、退出），并注册 `CloseRequested` 拦截（交由前端决策隐藏到托盘或退出）。
+   - 启动长驻后台服务：`file_watcher::start_file_watcher`、`skill_auto_updater::start`、`auto_backup::start`。
+   - 恢复窗口位置/大小并显示主窗口。
+
+## 3. 前端启动与事件联动（`src/context/AppContext.tsx`）
+
+1. 初始化并行拉取 `presets`、`activePreset`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）。
+2. 订阅后端 Tauri 事件：
+   - `app-files-changed`：经 500ms 防抖后全量刷新 `refreshAppData()`。
+   - `skills-auto-updated`：刷新 `managedSkills` 并更新可用更新提示 Toast。
+   - `tray-open-updates`：关闭详情抽屉并导航至 `/my-skills`。
+3. 首次加载完成 3 秒后非阻塞执行：
+   - 应用自身更新检查（仅提示，不自动下载/安装）。
+   - Git / skills.sh 技能更新检查（仅在用户开启 `auto_update_apply === "on"` 时自动批量更新，且若涉及 `held_back_removals` 则保留旧版并提示）。
