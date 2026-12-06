@@ -835,8 +835,11 @@ mod tests {
             "my-custom-name",
             "restart must preserve the installed name"
         );
+        // A Windows checkout under core.autocrlf=true may carry CRLF.
         assert_eq!(
-            fs::read_to_string(installed.central_path.join("SKILL.md")).unwrap(),
+            fs::read_to_string(installed.central_path.join("SKILL.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             original
         );
 
@@ -871,8 +874,11 @@ mod tests {
         let after_restore = repo.store.get_skill_by_id("skill-1").unwrap().unwrap();
         assert_eq!(after_restore.name, "my-custom-name");
         assert_eq!(after_restore.description.as_deref(), Some("original"));
+        // A Windows checkout under core.autocrlf=true may carry CRLF.
         assert_eq!(
-            fs::read_to_string(installed.central_path.join("SKILL.md")).unwrap(),
+            fs::read_to_string(installed.central_path.join("SKILL.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             original
         );
     }
