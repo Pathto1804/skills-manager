@@ -1176,10 +1176,17 @@ pub fn checkout_revision(repo_dir: &Path, revision: &str) -> Result<()> {
 
 pub fn relative_subpath(repo_dir: &Path, skill_dir: &Path) -> Option<String> {
     let relative = skill_dir.strip_prefix(repo_dir).ok()?;
-    if relative.as_os_str().is_empty() {
+    let parts: Vec<String> = relative
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
         None
     } else {
-        Some(relative.to_string_lossy().to_string())
+        Some(parts.join("/"))
     }
 }
 
@@ -1859,7 +1866,7 @@ mod tests {
         let repo = tmp.path().join("repo");
         let skill = repo.join("tools").join("my-skill");
         assert_eq!(
-            relative_subpath(&repo, &skill).map(|s| s.replace('\\', "/")),
+            relative_subpath(&repo, &skill),
             Some("tools/my-skill".to_string())
         );
     }
