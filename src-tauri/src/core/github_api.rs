@@ -113,7 +113,7 @@ pub fn connect_backup_repo(
                     "name": repo_name,
                     "private": true,
                     "auto_init": false,
-                    "description": "Skills Manager backup",
+                    "description": "Skills Master backup",
                 }))
                 .send()
                 .context("GITHUB_NETWORK: could not reach api.github.com")?;
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn repo_name_validation() {
-        assert!(is_valid_repo_name("skills-manager-backup"));
+        assert!(is_valid_repo_name("skills-master-backup"));
         assert!(is_valid_repo_name("My_Backup.2026"));
         assert!(!is_valid_repo_name(""));
         assert!(!is_valid_repo_name("."));

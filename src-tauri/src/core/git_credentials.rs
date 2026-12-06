@@ -10,12 +10,12 @@ use std::path::PathBuf;
 
 use super::central_repo;
 
-const KEYRING_SERVICE: &str = "skills-manager-git-backup";
+const KEYRING_SERVICE: &str = "skills-master-git-backup";
 
 /// Environment variable names consumed by the askpass script. The script
 /// itself contains no secrets — it just echoes these back to git.
-const ENV_USERNAME: &str = "SKILLS_MANAGER_ASKPASS_USERNAME";
-const ENV_PASSWORD: &str = "SKILLS_MANAGER_ASKPASS_PASSWORD";
+const ENV_USERNAME: &str = "SKILLS_MASTER_ASKPASS_USERNAME";
+const ENV_PASSWORD: &str = "SKILLS_MASTER_ASKPASS_PASSWORD";
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteCredential {
@@ -129,10 +129,10 @@ pub fn delete_credential(host: &str) -> Result<()> {
 /// scripts through its bundled sh, so a single POSIX script covers all
 /// platforms.
 const ASKPASS_SCRIPT: &str = "#!/bin/sh\n\
-# Managed by Skills Manager. Supplies git credentials from the environment.\n\
+# Managed by Skills Master. Supplies git credentials from the environment.\n\
 case \"$1\" in\n\
-  *[Uu]sername*) printf '%s\\n' \"${SKILLS_MANAGER_ASKPASS_USERNAME}\" ;;\n\
-  *) printf '%s\\n' \"${SKILLS_MANAGER_ASKPASS_PASSWORD}\" ;;\n\
+  *[Uu]sername*) printf '%s\\n' \"${SKILLS_MASTER_ASKPASS_USERNAME}\" ;;\n\
+  *) printf '%s\\n' \"${SKILLS_MASTER_ASKPASS_PASSWORD}\" ;;\n\
 esac\n";
 
 fn askpass_script_path() -> PathBuf {

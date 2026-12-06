@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Repository guidance for developing and maintaining this fork of **Skills Manager** (`v1.45.0`).
+Repository guidance for developing and maintaining **Skills Master** (personal fork of **Skills Manager** `v1.45.0`).
 
 > **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-manager`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
 
@@ -10,11 +10,11 @@ Repository guidance for developing and maintaining this fork of **Skills Manager
 
 ## 1. Project Overview
 
-**Skills Manager** is a cross-platform desktop app and shared-core CLI for managing AI coding/assistant agent skills from a central library (`~/.skills-manager` by default, relocatable via `repo-config.json`).
+**Skills Master** is a cross-platform desktop app and shared-core CLI for managing AI coding/assistant agent skills from a central library (`~/.skills-master` by default, relocatable via `repo-config.json`).
 
 - **Frontend**: React 19, TypeScript, Vite 7, Tailwind CSS 3, React Router 7, `react-i18next`, `@dnd-kit`, `@hello-pangea/dnd`, `sonner`
 - **Desktop Shell & Backend**: Tauri 2 + Rust (`edition = "2021"`, `rust-version = "1.77.2"`), SQLite (`rusqlite` bundled), `git2` (`default-features = false`, local tree/merge only) + system `git` CLI, `notify`, `keyring`, `clap`
-- **Shared Core CLI**: `skills-manager-cli` (`src-tauri/src/bin/skills-manager-cli.rs`), sharing the same `app_lib` crate, SQLite DB, central library, and sync engine as the GUI.
+- **Shared Core CLI**: `skills-master-cli` (`src-tauri/src/bin/skills-master-cli.rs`), sharing the same `app_lib` crate, SQLite DB, central library, and sync engine as the GUI.
 
 ---
 
@@ -54,7 +54,7 @@ Repository guidance for developing and maintaining this fork of **Skills Manager
 | `src/lib/tauri.ts` | Typed wrappers around Tauri `invoke(...)` commands |
 | `src/i18n/` | Locale JSON files (`en.json`, `zh.json`, `zh-TW.json`, `es.json`, `ko.json`) |
 | `src-tauri/src/lib.rs` | Tauri builder setup, startup background tasks, tray menu, window close/quit/restart lifecycle, IPC command handler registration |
-| `src-tauri/src/bin/skills-manager-cli.rs` | `skills-manager-cli` (`repo`, `agents`/`tools`, `skills`, `presets`/`scenarios`, `git`, `projects`, `--json`, `--skills-root`) |
+| `src-tauri/src/bin/skills-master-cli.rs` | `skills-master-cli` (`repo`, `agents`/`tools`, `skills`, `presets`/`scenarios`, `git`, `projects`, `--json`, `--skills-root`) |
 | `src-tauri/src/commands/` | Tauri IPC command layer (`skills.rs`, `sync.rs`, `presets.rs`, `projects.rs`, `tools.rs`, `agent_workspace.rs`, `scan.rs`, `browse.rs`, `git_backup.rs`, `settings.rs`) |
 | `src-tauri/src/core/app_state.rs` | Startup initialization (`initialize_store` / `initialize_cli_store`): repo check, DB open/migration, legacy tool-key migration, repo-move repointing, metadata reindex, startup sync |
 | `src-tauri/src/core/skill_store.rs` & `migrations.rs` | SQLite access (`WAL`, foreign keys, `5s` busy timeout) and schema migrations (`LATEST_VERSION = 9`), AES-256-GCM encryption for sensitive settings |
@@ -66,8 +66,8 @@ Repository guidance for developing and maintaining this fork of **Skills Manager
 | `src-tauri/src/core/installer.rs`, `skill_metadata.rs`, `content_hash.rs` | Local/archive/git skill installation, `SKILL.md`/`skill.md` frontmatter parsing, directory content hashing |
 | `src-tauri/src/core/git_backup.rs`, `auto_backup.rs`, `core/merge/` | Unified system `git` backup (`proxy_url` sync, device identity, 300s network timeout), debounced auto-backup, and local `git2` object-level 3-way skill merge (`merge_engine`) |
 | `src-tauri/src/core/git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | System `git` discovery (`PATH` + platform install fallbacks, `CREATE_NO_WINDOW`), OS keychain + `git-askpass.sh` credential injection, system `git` skill cache fetching, and local `git2` tree checks |
-| `src-tauri/src/core/file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | Filesystem watcher with self-write mute, periodic update checker, and `~/.skills-manager/bin/skills-manager-cli` publishing |
-| `skills/manage-skills/SKILL.md` | Agent-facing skill documentation for driving `skills-manager-cli` |
+| `src-tauri/src/core/file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | Filesystem watcher with self-write mute, periodic update checker, and `~/.skills-master/bin/skills-master-cli` publishing |
+| `skills/manage-skills/SKILL.md` | Agent-facing skill documentation for driving `skills-master-cli` |
 | `scripts/` | `check-ui-spec.mjs`, `check-i18n.mjs`, `prepare-release.mjs`, `run-rust-cli.mjs` |
 | `codewiki/` | Versioned architecture, module, flow, and fork decision wiki (must stay in sync with code changes) |
 
@@ -95,10 +95,10 @@ Repository guidance for developing and maintaining this fork of **Skills Manager
 6. **Skill Detection Rules**:
    - Canonical marker is `SKILL.md`; `skill.md` is supported for legacy compatibility. Never treat `README.md` or `CLAUDE.md` as skill markers (see `docs/skill-format-detection-spec.md`).
 7. **CLI Bridge Contract (`cli_bridge.rs`)**:
-   - The app publishes the bundled `skills-manager-cli` binary to `~/.skills-manager/bin/` and writes `.version` last after verifying `--version` matches `CARGO_PKG_VERSION`. Never break this stamp ordering.
+   - The app publishes the bundled `skills-master-cli` binary to `~/.skills-master/bin/` and writes `.version` last after verifying `--version` matches `CARGO_PKG_VERSION`. Never break this stamp ordering.
 8. **Release & Packaging Contract**:
    - Version bumps must stay synchronized across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, and `CHANGELOG-zh.md` (use `npm run release:prepare -- <patch|minor|major|x.y.z>`).
-   - Keep `productName` in `src-tauri/tauri.conf.json` (`"skills-manager"`) stable if release asset naming compatibility with Homebrew/Scoop/updater is required.
+   - This fork intentionally diverges from upstream `skills-manager` naming (`productName: "skills-master"`, `identifier: "com.skillsmaster.desktop"`, binary `skills-master-cli`, `~/.skills-master`, `<config_dir>/skills-master/`, `skills-master.db`) so it installs and runs side-by-side with upstream `Skills Manager` without overwriting configs, libraries, or single-instance locks (see `[Fork-004]`). Internal protocol markers (`skills/.skills-manager/`, `refs/skills-manager/*`, `scenarios*` SQLite tables) remain unchanged for Git Backup compatibility.
    - Do not modify `CHANGELOG.md` / `CHANGELOG-zh.md` with an `[Unreleased]` section for ordinary dev commits unless preparing a release.
 
 ---
@@ -163,7 +163,9 @@ npm run cli -- --help
 
 ## 8. Fork Git & 远端安全红线（严禁推向上游）
 
-本仓库为个人自用 Fork，所有 AI Agent 在执行任何 Git 推送或 GitHub CLI 远端操作前，**必须遵守以下硬性限制**：
+### 8.1 远端安全红线（仅同步上游，不向上游提 PR）
+
+本仓库为个人自用 Fork（`origin` = `Pathto1804/skills-manager`），**通常仅单向拉取并同步上游（`upstream` = `xingkongliang/skills-manager`）更新，不会向上游提交 PR**（除非用户明确且单独要求向上游开源项目贡献）。所有 AI Agent 在执行任何 Git 推送或 GitHub CLI 远端操作前，**必须遵守以下硬性限制**：
 
 1. **推送前必核对远端（Mandatory Pre-Push Check）**：
    - 执行任何 `git push` 或 `gh pr` 命令前，先运行 `git remote -v` 与 `git branch -vv` 确认目标远端 URL。
@@ -171,7 +173,29 @@ npm run cli -- --help
 2. **严禁向 `upstream` 推送或提 PR**：
    - **绝对禁止**执行 `git push upstream ...`，或任何将本地修改推送到 `xingkongliang/skills-manager` 的操作。
    - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。
-   - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-manager`（除非用户明确且单独要求向上游开源项目提交 PR）。
+   - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-manager`（维护者本机克隆已执行 `gh repo set-default Pathto1804/skills-manager` 锁定默认仓库，对应 `.git/config` 中 `remote.origin.gh-resolved = base`；新克隆或换机后需重新执行）。
 3. **禁止裸 `git push`**：
    - 推送时必须显式写出个人远端和分支名（如 `git push origin main` 或 `git push -u origin <branch>`），并先确认当前分支的 tracking remote 并非 `upstream`。
-   - 强烈建议在本机额外配置 `git remote set-url --push upstream no_push` 作为底层防误触保护。
+   - 维护者本机克隆已配置 `git remote set-url --push upstream no_push`（对应 `.git/config` 中 `remote.upstream.pushurl = no_push`）作为底层防误触保护；因 `.git/config` 不受 Git 跟踪，新克隆或换机后需重新执行。
+
+### 8.2 轻量 GitHub Flow 工作流
+
+本仓库采用适合单人 Fork + AI Agent 协作的**轻量 GitHub Flow**，避免多长期分支的维护成本，同时保留跨平台 CI 护栏：
+
+1. **单一长期主干 `main`**：
+   - `main` 为唯一长期分支，始终保持可构建、可测试状态；**不在 `main` 上直接开发**，确保个人发布基线干净，也使 AI Agent 能在功能分支上安全执行原子提交。
+2. **短生命周期分支**：
+   - 每个独立任务从最新 `main` 切出短分支，任务完成后合入 `main` 并**立即删除本地及远端分支**：
+     - `feat/<topic>`：新功能或 Fork 痛点改造
+     - `fix/<topic>`：缺陷修复
+     - `chore/<topic>` / `docs/<topic>`：依赖、工具链、CodeWiki 或文档更新
+     - `sync/upstream-<tag-or-date>`：同步上游版本专用分支（与自研改动隔离）
+3. **按风险分流的合入路径**：
+   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-manager`）→ 待 `.github/workflows/test.yml`（macOS + Windows）与 `.github/workflows/frontend.yml` 通过后合并。
+   - **纯文档、纯前端小改或配置微调**（本地 `npm run lint && npm test && npm run build` 已完整覆盖）：本地验证通过后可直接合并回 `main` 并 `git push origin main`，无需走 Web PR 流程。
+4. **合并策略**：
+   - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。
+   - **上游同步分支（`sync/upstream-*`）**：**必须使用普通 Merge Commit（严禁 Squash / Rebase）**，以保留与 `upstream/main` 的共同祖先（merge-base），防止后续同步反复冲突。
+5. **文档同步与发版**：
+   - 改动须在同一分支同步更新 `codewiki/`（见 §2.2）。
+   - 仅在需要产出安装包时于 `main` 打 `v*` tag 触发 `.github/workflows/release.yml`。

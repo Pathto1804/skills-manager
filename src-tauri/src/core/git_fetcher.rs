@@ -18,7 +18,7 @@ const CLONE_TIMEOUT_SECS: u64 = 300;
 
 /// Filename prefix shared by isolated install checkouts under `std::env::temp_dir()`.
 /// Used by both `materialize_cached_repo` (writer) and `validate_clone_temp_path` (reader).
-pub const CLONE_TEMP_PREFIX: &str = "skills-manager-clone-";
+pub const CLONE_TEMP_PREFIX: &str = "skills-master-clone-";
 
 /// Callback type for reporting clone progress messages to the UI.
 pub type ProgressCallback = Box<dyn Fn(&str) + Send>;
@@ -1106,7 +1106,7 @@ pub fn unchanged_subtrees(
     }
 
     let temp =
-        std::env::temp_dir().join(format!("skills-manager-subtree-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("skills-master-subtree-{}", uuid::Uuid::new_v4()));
     let result = (|| -> Result<HashSet<(String, String)>> {
         Repository::init_bare(&temp)?;
         let mut revs: Vec<&str> = pairs.iter().map(|(rev, _)| rev.as_str()).collect();

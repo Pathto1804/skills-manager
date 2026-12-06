@@ -17,8 +17,8 @@ use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 
 #[derive(Parser, Debug)]
-#[command(name = "skills-manager-cli")]
-#[command(about = "Shared-core CLI for skills-manager", version)]
+#[command(name = "skills-master-cli")]
+#[command(about = "Shared-core CLI for skills-master", version)]
 struct Cli {
     #[arg(long, global = true)]
     json: bool,
@@ -4017,7 +4017,7 @@ mod tests {
         let store = SkillStore::new(&tmp.path().join("skills.db")).unwrap();
         let skills = tmp.path().join("hermes-work/skills");
         let args = |key: &str| match Cli::try_parse_from([
-            "skills-manager-cli",
+            "skills-master-cli",
             "agents",
             "add-custom",
             key,
@@ -4168,7 +4168,7 @@ mod tests {
     #[test]
     fn parses_agent_friendly_commands_and_aliases() {
         let cli = Cli::try_parse_from([
-            "skills-manager-cli",
+            "skills-master-cli",
             "--json",
             "skills",
             "deploy",
@@ -4193,7 +4193,7 @@ mod tests {
         ));
 
         let cli = Cli::try_parse_from([
-            "skills-manager-cli",
+            "skills-master-cli",
             "skills",
             "list",
             "--query",
@@ -4223,7 +4223,7 @@ mod tests {
         ));
 
         let cli = Cli::try_parse_from([
-            "skills-manager-cli",
+            "skills-master-cli",
             "agents",
             "enable",
             "codex",
@@ -4238,7 +4238,7 @@ mod tests {
         ));
 
         let cli = Cli::try_parse_from([
-            "skills-manager-cli",
+            "skills-master-cli",
             "presets",
             "open",
             "Web Dev",
@@ -4638,7 +4638,7 @@ mod tests {
         // this test too.
         let dispatch = |args: &[&str]| {
             let cli = Cli::try_parse_from(
-                std::iter::once("skills-manager-cli").chain(args.iter().copied()),
+                std::iter::once("skills-master-cli").chain(args.iter().copied()),
             )
             .unwrap();
             let Commands::Skills(args) = cli.command else {
@@ -4872,7 +4872,7 @@ mod project_tests {
     }
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(std::iter::once("skills-manager-cli").chain(args.iter().copied()))
+        Cli::try_parse_from(std::iter::once("skills-master-cli").chain(args.iter().copied()))
     }
 
     #[test]

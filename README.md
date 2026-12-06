@@ -23,14 +23,14 @@
 
 ## 中文声明
 
-1. **个人自用性质**：本仓库仅作为作者个人自用 Fork，用于实验和保留个人特定工作流所需的修改（例如：移除 `git2` 的 `vendored-openssl` 编译依赖与联网引擎、统一通过系统 `git` + OS 凭据库同步等）。
+1. **个人自用性质**：本仓库仅作为作者个人自用 Fork（应用已更名为 **Skills Master**，包名 `skills-master`，支持与原版 `Skills Manager` 共存），用于实验和保留个人特定工作流所需的修改（例如：移除 `git2` 的 `vendored-openssl` 编译依赖与联网引擎、统一通过系统 `git` + OS 凭据库同步、与上游进程/数据彻底隔离等）。
 2. **不提供维护与支持**：本 Fork **不承诺**长期维护、向后兼容、安全更新或响应任何 Issue / Pull Request；分支历史、代码结构及配置可能随时因个人需要而调整。
 3. **风险自负**：本仓库依据根目录 [LICENSE](./LICENSE) 按“原样（AS IS）”提供，不对任何适用性、稳定性或数据安全作担保。任何因使用本 Fork 导致的损失由使用者自行承担。
 4. **前往上游**：所有常规用户请前往原仓库 [xingkongliang/skills-manager](https://github.com/xingkongliang/skills-manager) 获取正式版本与完整文档。
 
 ## English Disclaimer
 
-1. **Personal Fork Only**: This fork is maintained strictly for the owner's personal use and workflow adjustments (such as stripping `vendored-openssl` / `git2` network transport in favor of system `git` and OS credential helpers).
+1. **Personal Fork Only**: This fork (rebranded as **Skills Master** / `skills-master` for side-by-side coexistence with upstream `Skills Manager`) is maintained strictly for the owner's personal use and workflow adjustments (such as stripping `vendored-openssl` / `git2` network transport in favor of system `git` and OS credential helpers).
 2. **No Support or Warranty**: This fork offers **no guarantee** of maintenance, backwards compatibility, stability, or response to issues/PRs. Branches and implementations may change at any time without notice.
 3. **Use at Your Own Risk**: Provided "AS IS" without warranty of any kind under the root [LICENSE](./LICENSE). You assume all risks if you choose to build or run code from this fork.
 4. **Use the Upstream Repository Instead**: If you need official releases, documentation, bug fixes, or support, please go directly to the upstream repository: [xingkongliang/skills-manager](https://github.com/xingkongliang/skills-manager).

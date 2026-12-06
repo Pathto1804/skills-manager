@@ -181,7 +181,7 @@ pub async fn check_app_update(
         let client = skillssh_api::build_http_client(proxy_url.as_deref(), 15);
 
         let resp: serde_json::Value = client
-            .get("https://api.github.com/repos/xingkongliang/skills-manager/releases/latest")
+            .get("https://api.github.com/repos/Pathto1804/skills-manager/releases/latest")
             .send()
             .map_err(|e| AppError::network(format!("Network error: {e}")))?
             .json()
@@ -193,7 +193,7 @@ pub async fn check_app_update(
         let latest_version = tag.strip_prefix('v').unwrap_or(tag).to_string();
         let release_url = resp["html_url"]
             .as_str()
-            .unwrap_or("https://github.com/xingkongliang/skills-manager/releases")
+            .unwrap_or("https://github.com/Pathto1804/skills-manager/releases")
             .to_string();
 
         let has_update = version_gt(&latest_version, &current_version);
@@ -737,7 +737,7 @@ pub async fn update_install_blocker() -> Result<Option<String>, AppError> {
             return Ok(None);
         };
         match tempfile::Builder::new()
-            .prefix(".skills-manager-update-probe")
+            .prefix(".skills-master-update-probe")
             .tempfile_in(parent)
         {
             Ok(_) => Ok(None),

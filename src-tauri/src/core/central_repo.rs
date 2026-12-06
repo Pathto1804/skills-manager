@@ -94,7 +94,7 @@ fn default_base_dir() -> PathBuf {
     home_base_dir()
 }
 
-/// `~/.skills-manager`, ignoring any configured relocation.
+/// `~/.skills-master`, ignoring any configured relocation.
 ///
 /// The library can be moved anywhere the user likes, but a few things must
 /// stay where another program can find them without being told — the CLI
@@ -106,11 +106,11 @@ pub fn home_base_dir() -> PathBuf {
         .unwrap()
         .clone()
     {
-        return path.join(".skills-manager");
+        return path.join(".skills-master");
     }
     dirs::home_dir()
         .expect("Cannot determine home directory")
-        .join(".skills-manager")
+        .join(".skills-master")
 }
 
 #[cfg(test)]
@@ -141,7 +141,7 @@ fn config_file_path() -> PathBuf {
     }
     dirs::config_dir()
         .unwrap_or_else(default_base_dir)
-        .join("skills-manager")
+        .join("skills-master")
         .join(CONFIG_FILE_NAME)
 }
 
@@ -417,7 +417,7 @@ pub fn logs_dir() -> PathBuf {
 }
 
 pub fn db_path() -> PathBuf {
-    base_dir().join("skills-manager.db")
+    base_dir().join("skills-master.db")
 }
 
 pub fn set_base_dir_override(path: Option<String>) -> Result<PathBuf> {
@@ -532,7 +532,13 @@ fn copy_symlink(source: &Path, destination: &Path) -> Result<()> {
 
 /// Files the app recreates on its own. A target holding nothing else is not a
 /// library: it is what an earlier session or the CLI bridge left behind.
-const REGENERABLE_ROOT_FILES: &[&str] = &[".skills-manager.lock", "git-askpass.sh"];
+/// Recognizes both `.skills-master.lock` and legacy `.skills-manager.lock` so
+/// migrated libraries never get blocked by leftover lock files.
+const REGENERABLE_ROOT_FILES: &[&str] = &[
+    ".skills-master.lock",
+    ".skills-manager.lock",
+    "git-askpass.sh",
+];
 /// OS metadata, debris wherever it appears.
 const OS_METADATA_FILES: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini"];
 
@@ -934,27 +940,7 @@ pub fn ensure_central_repo(allow_migration: bool) -> Result<()> {
         downgrade_library_lease();
     }
     // Re-resolve: a completed move changed the base.
-    let current_base = base_dir();
-
-    // Legacy `.agent-skills` migration must run before create_dir_all below:
-    // it renames entries into `current_base` and skips ones that already
-    // exist, so pre-created empty dirs would silently swallow it (the old
-    // ordering made this branch dead code).
-    let legacy_path = dirs::home_dir().map(|home| home.join(".agent-skills"));
-    if let Some(old_path) = legacy_path {
-        if old_path.exists() && !current_base.join("skills").exists() {
-            log::info!("Migrating from old path {:?}", old_path);
-            fs::create_dir_all(&current_base)?;
-            if let Ok(entries) = fs::read_dir(&old_path) {
-                for entry in entries.flatten() {
-                    let dest = current_base.join(entry.file_name());
-                    if !dest.exists() {
-                        let _ = fs::rename(entry.path(), &dest);
-                    }
-                }
-            }
-        }
-    }
+    let _current_base = base_dir();
 
     let dirs = [skills_dir(), scenarios_dir(), cache_dir(), logs_dir()];
     for d in &dirs {
@@ -1026,7 +1012,7 @@ mod tests {
         let dst = home_base_dir(); // moving back to the default home
         fs::write(src.path().join("a.txt"), b"src").unwrap();
         fs::create_dir_all(&dst).unwrap();
-        fs::write(dst.join(".skills-manager.lock"), b"pid=1").unwrap();
+        fs::write(dst.join(".skills-master.lock"), b"pid=1").unwrap();
         fs::write(dst.join(".DS_Store"), b"").unwrap();
         fs::create_dir_all(dst.join("skills")).unwrap();
         fs::create_dir_all(dst.join("cache/repos")).unwrap();
@@ -1233,13 +1219,13 @@ mod tests {
         let dst = tempfile::tempdir().unwrap();
         fs::write(src.path().join("a.txt"), b"src").unwrap();
         fs::create_dir_all(dst.path().join("bin")).unwrap();
-        fs::write(dst.path().join("bin/skills-manager-cli"), b"mine").unwrap();
+        fs::write(dst.path().join("bin/skills-master-cli"), b"mine").unwrap();
 
         let mut config = config_migrating(src.path(), dst.path());
         let outcome = migrate_repo_if_needed(&mut config, dst.path());
 
         assert!(matches!(outcome, MigrationOutcome::UseSource));
-        assert!(dst.path().join("bin/skills-manager-cli").exists());
+        assert!(dst.path().join("bin/skills-master-cli").exists());
     }
 
     #[test]
@@ -1263,7 +1249,7 @@ mod tests {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
         fs::write(src.path().join("a.txt"), b"src").unwrap();
-        fs::write(dst.path().join(".skills-manager.lock"), b"").unwrap();
+        fs::write(dst.path().join(".skills-master.lock"), b"").unwrap();
         fs::create_dir_all(dst.path().join("skills/mine")).unwrap();
         fs::write(dst.path().join("skills/mine/SKILL.md"), b"x").unwrap();
 
@@ -1271,7 +1257,7 @@ mod tests {
         let outcome = migrate_repo_if_needed(&mut config, dst.path());
 
         assert!(matches!(outcome, MigrationOutcome::UseSource));
-        assert!(dst.path().join(".skills-manager.lock").exists());
+        assert!(dst.path().join(".skills-master.lock").exists());
         assert!(dst.path().join("skills/mine/SKILL.md").exists());
         assert_eq!(config.repoint_from, None);
     }
@@ -1505,5 +1491,30 @@ mod tests {
             PathBuf::from("a/b")
         );
         assert_eq!(lexically_normalize(Path::new("/..")), PathBuf::from("/"));
+    }
+
+    #[test]
+    fn skills_master_default_paths_are_isolated() {
+        let _guard = test_base_dir_lock();
+        let home = tempfile::tempdir().unwrap();
+        let cfg_dir = tempfile::tempdir().unwrap();
+        let custom_cfg = cfg_dir.path().join("skills-master").join(CONFIG_FILE_NAME);
+        set_test_home_dir_override(Some(home.path().to_path_buf()));
+        set_test_config_path_override(Some(custom_cfg.clone()));
+
+        let base = home_base_dir();
+        assert_eq!(base, home.path().join(".skills-master"));
+        assert_eq!(db_path(), base.join("skills-master.db"));
+        assert_eq!(config_file_path(), custom_cfg);
+        assert!(is_regenerable(&base.join(".skills-master.lock"), &base) || {
+            fs::create_dir_all(&base).unwrap();
+            fs::write(base.join(".skills-master.lock"), b"").unwrap();
+            fs::write(base.join(".skills-manager.lock"), b"").unwrap();
+            is_regenerable(&base.join(".skills-master.lock"), &base)
+                && is_regenerable(&base.join(".skills-manager.lock"), &base)
+        });
+
+        set_test_config_path_override(None);
+        set_test_home_dir_override(None);
     }
 }

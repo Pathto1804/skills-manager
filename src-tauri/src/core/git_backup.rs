@@ -156,7 +156,7 @@ fn device_email(device_name: &str) -> String {
     }
     let slug = slug.trim_matches('-');
     let slug = if slug.is_empty() { "device" } else { slug };
-    format!("{slug}@skills-manager.local")
+    format!("{slug}@skills-master.local")
 }
 
 /// Write the device name into the repo-local git identity (§4.3: device name
@@ -1577,7 +1577,7 @@ fn ensure_repo(skills_dir: &Path) -> Result<()> {
 pub(crate) fn ensure_files_ref_format(skills_dir: &Path) -> Result<()> {
     if skills_dir.join(".git").join("reftable").is_dir() {
         anyhow::bail!(
-            "The skills library's git repository uses the reftable format, which Skills Manager cannot read. \
+            "The skills library's git repository uses the reftable format, which Skills Master cannot read. \
              Close other git tools, run `git -C \"{}\" refs migrate --ref-format=files` (Git 2.48+), then try again.",
             skills_dir.display()
         );
@@ -1646,6 +1646,7 @@ fn ensure_gitignore(skills_dir: &Path) -> Result<()> {
         ".DS_Store",
         "Thumbs.db",
         "*.tmp",
+        ".skills-master.lock",
         ".skills-manager.lock",
         PYTHON_ARTIFACT_IGNORES[0],
         PYTHON_ARTIFACT_IGNORES[1],
@@ -2100,9 +2101,9 @@ mod tests {
 
     #[test]
     fn device_email_slugs_name_with_fallback() {
-        assert_eq!(device_email("MacBook Pro"), "macbook-pro@skills-manager.local");
-        assert_eq!(device_email("公司 Windows"), "windows@skills-manager.local");
-        assert_eq!(device_email("公司"), "device@skills-manager.local");
+        assert_eq!(device_email("MacBook Pro"), "macbook-pro@skills-master.local");
+        assert_eq!(device_email("公司 Windows"), "windows@skills-master.local");
+        assert_eq!(device_email("公司"), "device@skills-master.local");
     }
 
     #[test]
@@ -2136,6 +2137,7 @@ mod tests {
         for required in [
             ".DS_Store",
             "Thumbs.db",
+            ".skills-master.lock",
             ".skills-manager.lock",
             "__pycache__/",
             "*.pyc",
@@ -2200,7 +2202,7 @@ mod tests {
         assert_eq!(run_git(dir, &["log", "-1", "--format=%an"]).unwrap(), "MacBook Pro");
         assert_eq!(
             run_git(dir, &["config", "--local", "--get", "user.email"]).unwrap(),
-            "macbook-pro@skills-manager.local"
+            "macbook-pro@skills-master.local"
         );
 
         // Renaming the device only affects commits made afterwards.

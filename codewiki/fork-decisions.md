@@ -27,3 +27,31 @@
   5. **清理设置页与多语言配置**：从 `src/views/Settings.tsx` 移除 `gitEngineGit2` 开关（保留 `gitMergeEngineObject` 对象级三方合并开关），并同步删除 5 个 `src/i18n/*.json` 中的 `settings.gitEngineGit2` / `settings.gitEngineGit2Desc`。
 - **取舍与前置假设**：目标机器需安装系统 `git`（绝大多数开发环境已具备，GUI 未继承终端 `PATH` 时由 `git_command.rs` 兜底发现）；`git_credentials.rs` 的 OS Keychain + `git-askpass.sh` 负责备份远端凭据，私有技能源依赖用户系统 git 凭据助手或 SSH。
 - **影响文件**：`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/src/core/mod.rs`、`src-tauri/src/core/git2_engine.rs`（删除）、`src-tauri/src/core/git_credentials.rs`、`src-tauri/src/core/git_backup.rs`、`src-tauri/src/core/git_fetcher.rs`、`src-tauri/src/core/git_command.rs`、`src-tauri/src/core/auto_backup.rs`、`src-tauri/src/commands/git_backup.rs`、`src-tauri/src/bin/skills-manager-cli.rs`、`src/views/Settings.tsx`、`src/i18n/{en,zh,zh-TW,es,ko}.json`、`AGENTS.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-003] 2026-12-06 — 确立个人 Fork 轻量 GitHub Flow 与单向上游同步约定
+
+- **背景**：本仓库作为个人自用 Fork 长期迭代并偶发同步上游更新，需在保留跨平台 CI（macOS + Windows）安全护栏的同时，降低单人 + AI Agent 协作的分支管理开销，并防止将本地改动误推或误提 PR 至上游仓库。
+- **决策**：
+  1. **明确单向上游策略与本地防误触加固**：本 Fork 通常仅单向拉取并同步上游（`upstream`）更新，不向上游提 PR；通过 `AGENTS.md` §8.1 约束推送前远端核对与 Fork 内 PR 显式 `--repo Pathto1804/skills-manager`，并已在本机仓库 `.git/config` 落地 `git remote set-url --push upstream no_push`（`remote.upstream.pushurl = no_push`）与 `gh repo set-default Pathto1804/skills-manager`（`remote.origin.gh-resolved = base`）两项底层保护（新克隆或换机后需重新执行）。
+  2. **采用按风险分流的轻量 GitHub Flow（`AGENTS.md` §8.2）**：以 `main` 为唯一长期可构建主干；所有开发在短分支（`feat/*`、`fix/*`、`chore/*`、`docs/*`、`sync/upstream-*`）完成并在合入后清理；涉及 `src-tauri/**` 或中大型重构走 Fork 内 PR 验证双平台 CI，纯前端/文档小改本地全量验证通过后可直接合入 `main`。
+  3. **区分合并策略**：Fork 自研分支优先 `Squash and Merge`（或少量语义化原子提交）以保持线性历史；上游同步分支（`sync/upstream-*`）必须保留普通 Merge Commit，维护与 `upstream/main` 的共同祖先（merge-base）。
+- **影响文件**：`AGENTS.md`、`codewiki/fork-decisions.md`。
+
+---
+
+## [Fork-004] 2026-12-06 — 重命名为 `Skills Master` 并实现与原版 `Skills Manager` 的完整共存隔离
+
+- **背景**：用户通过 GitHub Release Setup 安装了原版 `Skills Manager`（`productName: skills-manager`，`identifier: com.agentskills.desktop`，配置目录 `<config_dir>/skills-manager/`，默认库 `~/.skills-manager`，数据库 `skills-manager.db`）。Fork 若沿用相同应用标识与运行时路径，会导致安装覆盖、单实例锁（`single-instance`）互斥、背景 Watcher/AutoBackup/CLI 桥接互相干扰，以及自动更新把 Fork 覆盖回上游版本。
+- **决策**：
+  1. **品牌与运行时彻底隔离**：
+     - 应用/构建标识：`productName: "skills-master"`、`identifier: "com.skillsmaster.desktop"`、窗口/托盘显示名 `Skills Master`、托盘 ID `skills-master-tray`、npm/Cargo 包名 `skills-master`、CLI 二进制与源码 `skills-master-cli`（发布至 `~/.skills-master/bin/`）。
+     - 持久化与锁隔离：配置目录 `<config_dir>/skills-master/`、默认中央库 `~/.skills-master`、数据库 `skills-master.db`、互斥锁 `.skills-master.lock`、OS Keychain 服务名 `skills-master-git-backup`、Askpass 变量 `SKILLS_MASTER_ASKPASS_*`、前端 `localStorage` 前缀 `skills-master.*` / `skills-master:*`（不再读取旧 `skills-manager.*` 键，确保与老版 WebView2 视图状态完全独立）、默认 GitHub 备份仓库建议名 `skills-master-backup`。
+     - 更新与仓库指向：Tauri updater `endpoints`、应用内更新检查 API、`AgentControlSetupCard` 的 `manage-skills` 源、Settings/WhatsNew/Issue 模板均切换至 `Pathto1804/skills-manager`。同时移除 `ensure_central_repo` 中对 `.agent-skills` 的自动重命名兜底，避免启动时误触遗留目录。
+  2. **刻意保留的协议级兼容命名**：
+     - 保留中央库内 `skills/.skills-manager/` 元数据目录、`refs/skills-manager/*` 隐藏引用前缀、`# skills-manager: oversized skills...` `.gitignore` 标记、`created_by: "skills-manager"`、SQLite `scenarios*` 表名以及 GitHub OAuth Device Flow Client ID（对应授权页仍提示移除 `skills-manager`），保证历史远端 Git 备份 100% 兼容。
+     - `is_regenerable`（`central_repo.rs`）与 `ensure_gitignore`（`git_backup.rs`）同时识别 `.skills-master.lock` 与 `.skills-manager.lock`，避免旧库迁移后残留锁文件阻塞清理或备份。
+  3. **Updater 签名公钥说明（已知待办）**：
+     - `src-tauri/tauri.conf.json` 当前暂时沿用上游占位 `plugins.updater.pubkey`；在维护者生成并替换自有的 minisign 公私钥对与 CI 签名 Secret 前，应用内自动更新签名校验不会生效，但不影响本地运行与手动检查/跳转 Releases。
+- **影响文件**：`package.json`、`package-lock.json`、`index.html`、`README.md`、`AGENTS.md`、`skills/manage-skills/SKILL.md`、`scripts/{prepare-release,run-rust-cli}.mjs`、`.github/workflows/release.yml`、`.github/ISSUE_TEMPLATE/{bug_report.md,config.yml}`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`、`src-tauri/src/bin/skills-master-cli.rs`（原 `skills-manager-cli.rs`）、`src-tauri/src/{lib.rs,commands/{settings,skills}.rs,core/{central_repo,repo_lock,cli_bridge,git_credentials,git_backup,git_fetcher,github_api,skillssh_api,well_known,sync_engine,merge/apply}.rs}`、`src/{components/{AgentControlSetupCard,Sidebar,WhatsNewDialog}.tsx,context/AppContext.tsx,hooks/useSkillViewMode.ts,views/{Backup,MySkills.test,ProjectDetail,Settings}.tsx,i18n/{en,zh,zh-TW,es,ko}.json}`、`codewiki/{README,architecture,modules,data-and-sync-flows,fork-decisions}.md`。

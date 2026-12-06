@@ -40,7 +40,7 @@
   - 所有联网 Git 操作（备份 `fetch`/`push`/`ls-remote`/`clone` 与技能仓库 `ls-remote`/`clone`/`fetch`）均统一通过系统 `git` CLI 执行，优先查找 `PATH` 中的可执行文件，GUI 进程未继承完整 `PATH` 时按平台回退常见安装目录（Windows: `ProgramFiles\Git\cmd\git.exe`、`ProgramFiles(x86)\Git\cmd\git.exe`、`LOCALAPPDATA\Programs\Git\cmd\git.exe`；macOS/Linux: `/opt/homebrew/bin/git`、`/usr/local/bin/git`、`/usr/bin/git`）。
   - 备份与拉取子进程均设置 `GIT_TERMINAL_PROMPT=0`、通过 `-c http.proxy=... -c https.proxy=...` 同步应用 `proxy_url` 配置、遵循 `NETWORK_TIMEOUT` / `run_git_watched`（300s）超时控制，并保留系统 `git` 原文 `stderr` 供 `AppError::classify_git_error` 与前端错误映射使用。
 - **凭据注入（`git_credentials.rs`）**：
-  - 备份远端 HTTPS 凭据保存在 OS Keychain（`keyring`）中，运行系统 `git` 时通过 `GIT_ASKPASS`（`~/.skills-manager/git-askpass.sh`）与环境变量动态注入，不写入 `.git/config` 或 SQLite；技能源安装与更新检查复用系统 `git` 自身的凭据助手（如 GCM、`osxkeychain`、`libsecret`、`gh auth setup-git`）及 SSH 配置。
+  - 备份远端 HTTPS 凭据保存在 OS Keychain（`keyring` 服务名 `skills-master-git-backup`）中，运行系统 `git` 时通过 `GIT_ASKPASS`（`<base_dir>/git-askpass.sh`）与 `SKILLS_MASTER_ASKPASS_*` 环境变量动态注入，不写入 `.git/config` 或 SQLite；技能源安装与更新检查复用系统 `git` 自身的凭据助手（如 GCM、`osxkeychain`、`libsecret`、`gh auth setup-git`）及 SSH 配置。
 - **纯本地 `git2` 能力边界（`git2` `default-features = false`）**：
   - `git2` 仅编译纯本地核心能力，不承担任何 HTTP/SSH 网络传输；仅用于对象级三方合并（`core/merge/`）、`unchanged_subtrees` / `get_head_revision` / `checkout_revision` / 本地缓存检出回退（`git_fetcher.rs`，其中 `relative_subpath` 统一输出跨平台 `/` 分隔符）与 `upstream_absence_is_certain`（`commands/skills.rs`）的本地树对象读写。
 - **文件监听静音窗口（`file_watcher.rs`）**：应用自身执行同步/写操作时会激活 `SELF_WRITE_MUTE`（1200ms）并记录写入根路径，过滤自身回声事件；若窗口期内命中其他路径改动则延迟至窗口结束后触发 `app-files-changed`。
