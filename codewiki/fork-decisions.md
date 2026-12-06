@@ -55,7 +55,6 @@
   3. **Updater 签名公钥说明（已知待办）**：
      - `src-tauri/tauri.conf.json` 当前暂时沿用上游占位 `plugins.updater.pubkey`；在维护者生成并替换自有的 minisign 公私钥对与 CI 签名 Secret 前，应用内自动更新签名校验不会生效，但不影响本地运行与手动检查/跳转 Releases。
 - **影响文件**：`package.json`、`package-lock.json`、`index.html`、`README.md`、`AGENTS.md`、`skills/manage-skills/SKILL.md`、`scripts/{prepare-release,run-rust-cli}.mjs`、`.github/workflows/release.yml`、`.github/ISSUE_TEMPLATE/{bug_report.md,config.yml}`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`、`src-tauri/src/bin/skills-master-cli.rs`（原 `skills-manager-cli.rs`）、`src-tauri/src/{lib.rs,commands/{settings,skills}.rs,core/{central_repo,repo_lock,cli_bridge,git_credentials,git_backup,git_fetcher,github_api,skillssh_api,well_known,sync_engine,merge/apply}.rs}`、`src/{components/{AgentControlSetupCard,Sidebar,WhatsNewDialog}.tsx,context/AppContext.tsx,hooks/useSkillViewMode.ts,views/{Backup,MySkills.test,ProjectDetail,Settings}.tsx,i18n/{en,zh,zh-TW,es,ko}.json}`、`codewiki/{README,architecture,modules,data-and-sync-flows,fork-decisions}.md`。
-
 ---
 
 ## [Fork-005] 2026-12-06 — 新增面向旧版 `Skills Manager` 的非破坏性在线快照迁移功能
