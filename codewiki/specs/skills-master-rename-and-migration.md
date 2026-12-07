@@ -1,6 +1,7 @@
 # Spec: Skills Master 重命名、与旧版共存及非破坏性迁移
 
 > **执行上下文与分支纪律**
+> - **后续仓库更名注记**：本历史 Spec 落地后，个人 Fork 仓库已进一步更名为 `Pathto1804/skills-master`（详见 `[Fork-006]` 与 [github-repo-rename-to-skills-master.md](./github-repo-rename-to-skills-master.md)）。
 > - **目标仓库**：个人 Fork `Pathto1804/skills-manager`（**严禁**向 `upstream` 即 `xingkongliang/skills-manager` 执行 `git push` 或创建 PR）。
 > - **分阶段交付**：按 `AGENTS.md §8.2` 拆分为两个可独立合入的短分支阶段依次落地：
 >   1. **Phase 1（重命名与共存隔离）**：分支 `feat/skills-master-coexist` — 完成后 `Skills Master` 即可与 GitHub Release Setup 安装版 `Skills Manager` 同时安装、同时启动运行，零数据/进程/CLI 冲突。

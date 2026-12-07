@@ -214,7 +214,7 @@ export function Settings() {
   const [repointSymlinks, setRepointSymlinks] = useState(false);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
 
-  const GITHUB_URL = "https://github.com/Pathto1804/skills-manager";
+  const GITHUB_URL = "https://github.com/Pathto1804/skills-master";
   const WEBSITE_URL = "https://skillsmanager.dev";
 
   const startEditPath = useCallback((key: string, currentPath: string) => {

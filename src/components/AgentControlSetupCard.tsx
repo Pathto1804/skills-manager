@@ -13,7 +13,7 @@ const PROMPT_SETTING_KEY = "agent_control_setup_prompt";
 /** The library skill that teaches an agent to drive Skills Master. */
 const SKILL_NAME = "manage-skills";
 const SKILL_SOURCE =
-  "https://github.com/Pathto1804/skills-manager/tree/main/skills/manage-skills";
+  "https://github.com/Pathto1804/skills-master/tree/main/skills/manage-skills";
 
 /**
  * One-time pointer to a capability nothing else advertises: an agent can drive

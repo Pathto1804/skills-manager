@@ -2,7 +2,7 @@
 
 Repository guidance for developing and maintaining **Skills Master** (personal fork of **Skills Manager** `v1.45.0`).
 
-> **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-manager`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
+> **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-master`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
 
 > Also read [REVIEW.md](./REVIEW.md) (defect-driven review checklist), [docs/skill-format-detection-spec.md](./docs/skill-format-detection-spec.md), and the [CodeWiki](./codewiki/README.md) before modifying core sync, git, scanning, or UI logic.
 
@@ -165,15 +165,15 @@ npm run cli -- --help
 
 ### 8.1 远端安全红线（仅同步上游，不向上游提 PR）
 
-本仓库为个人自用 Fork（`origin` = `Pathto1804/skills-manager`），**通常仅单向拉取并同步上游（`upstream` = `xingkongliang/skills-manager`）更新，不会向上游提交 PR**（除非用户明确且单独要求向上游开源项目贡献）。所有 AI Agent 在执行任何 Git 推送或 GitHub CLI 远端操作前，**必须遵守以下硬性限制**：
+本仓库为个人自用 Fork（`origin` = `Pathto1804/skills-master`），**通常仅单向拉取并同步上游（`upstream` = `xingkongliang/skills-manager`）更新，不会向上游提交 PR**（除非用户明确且单独要求向上游开源项目贡献）。所有 AI Agent 在执行任何 Git 推送或 GitHub CLI 远端操作前，**必须遵守以下硬性限制**：
 
 1. **推送前必核对远端（Mandatory Pre-Push Check）**：
    - 执行任何 `git push` 或 `gh pr` 命令前，先运行 `git remote -v` 与 `git branch -vv` 确认目标远端 URL。
-   - `origin` 必须指向个人 Fork 仓库（`https://github.com/Pathto1804/skills-manager.git`），`upstream` 指向原仓库（`https://github.com/xingkongliang/skills-manager.git`）。
+   - `origin` 必须指向个人 Fork 仓库（`https://github.com/Pathto1804/skills-master.git`），`upstream` 指向原仓库（`https://github.com/xingkongliang/skills-manager.git`）。
 2. **严禁向 `upstream` 推送或提 PR**：
    - **绝对禁止**执行 `git push upstream ...`，或任何将本地修改推送到 `xingkongliang/skills-manager` 的操作。
    - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。
-   - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-manager`（维护者本机克隆已执行 `gh repo set-default Pathto1804/skills-manager` 锁定默认仓库，对应 `.git/config` 中 `remote.origin.gh-resolved = base`；新克隆或换机后需重新执行）。
+   - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-master`（维护者本机克隆已执行 `gh repo set-default Pathto1804/skills-master` 锁定默认仓库，对应 `.git/config` 中 `remote.origin.gh-resolved = base`；新克隆或换机后需重新执行）。
 3. **禁止裸 `git push`**：
    - 推送时必须显式写出个人远端和分支名（如 `git push origin main` 或 `git push -u origin <branch>`），并先确认当前分支的 tracking remote 并非 `upstream`。
    - 维护者本机克隆已配置 `git remote set-url --push upstream no_push`（对应 `.git/config` 中 `remote.upstream.pushurl = no_push`）作为底层防误触保护；因 `.git/config` 不受 Git 跟踪，新克隆或换机后需重新执行。
@@ -191,7 +191,7 @@ npm run cli -- --help
      - `chore/<topic>` / `docs/<topic>`：依赖、工具链、CodeWiki 或文档更新
      - `sync/upstream-<tag-or-date>`：同步上游版本专用分支（与自研改动隔离）
 3. **按风险分流的合入路径**：
-   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-manager`）→ 待 `.github/workflows/test.yml`（macOS + Windows）与 `.github/workflows/frontend.yml` 通过后合并。
+   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（macOS + Windows）与 `.github/workflows/frontend.yml` 通过后合并。
    - **纯文档、纯前端小改或配置微调**（本地 `npm run lint && npm test && npm run build` 已完整覆盖）：本地验证通过后可直接合并回 `main` 并 `git push origin main`，无需走 Web PR 流程。
 4. **合并策略**：
    - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。
