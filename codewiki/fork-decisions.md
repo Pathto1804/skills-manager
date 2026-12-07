@@ -34,7 +34,7 @@
 
 - **背景**：本仓库作为个人自用 Fork 长期迭代并偶发同步上游更新，需在保留跨平台 CI（macOS + Windows）安全护栏的同时，降低单人 + AI Agent 协作的分支管理开销，并防止将本地改动误推或误提 PR 至上游仓库。
 - **决策**：
-  1. **明确单向上游策略与本地防误触加固**：本 Fork 通常仅单向拉取并同步上游（`upstream`）更新，不向上游提 PR；通过 `AGENTS.md` §8.1 约束推送前远端核对与 Fork 内 PR 显式 `--repo Pathto1804/skills-manager`，并已在本机仓库 `.git/config` 落地 `git remote set-url --push upstream no_push`（`remote.upstream.pushurl = no_push`）与 `gh repo set-default Pathto1804/skills-manager`（`remote.origin.gh-resolved = base`）两项底层保护（新克隆或换机后需重新执行）。
+  1. **明确单向上游策略与本地防误触加固**：本 Fork 通常仅单向拉取并同步上游（`upstream`）更新，不向上游提 PR；通过 `AGENTS.md` §8.1 约束推送前远端核对与 Fork 内 PR 显式 `--repo Pathto1804/skills-master`，并已在本机仓库 `.git/config` 落地 `git remote set-url --push upstream no_push`（`remote.upstream.pushurl = no_push`）与 `gh repo set-default Pathto1804/skills-master`（`remote.origin.gh-resolved = base`）两项底层保护（新克隆或换机后需重新执行）。
   2. **采用按风险分流的轻量 GitHub Flow（`AGENTS.md` §8.2）**：以 `main` 为唯一长期可构建主干；所有开发在短分支（`feat/*`、`fix/*`、`chore/*`、`docs/*`、`sync/upstream-*`）完成并在合入后清理；涉及 `src-tauri/**` 或中大型重构走 Fork 内 PR 验证双平台 CI，纯前端/文档小改本地全量验证通过后可直接合入 `main`。
   3. **区分合并策略**：Fork 自研分支优先 `Squash and Merge`（或少量语义化原子提交）以保持线性历史；上游同步分支（`sync/upstream-*`）必须保留普通 Merge Commit，维护与 `upstream/main` 的共同祖先（merge-base）。
 - **影响文件**：`AGENTS.md`、`codewiki/fork-decisions.md`。
@@ -48,7 +48,7 @@
   1. **品牌与运行时彻底隔离**：
      - 应用/构建标识：`productName: "skills-master"`、`identifier: "com.skillsmaster.desktop"`、窗口/托盘显示名 `Skills Master`、托盘 ID `skills-master-tray`、npm/Cargo 包名 `skills-master`、CLI 二进制与源码 `skills-master-cli`（发布至 `~/.skills-master/bin/`）。
      - 持久化与锁隔离：配置目录 `<config_dir>/skills-master/`、默认中央库 `~/.skills-master`、数据库 `skills-master.db`、互斥锁 `.skills-master.lock`、OS Keychain 服务名 `skills-master-git-backup`、Askpass 变量 `SKILLS_MASTER_ASKPASS_*`、前端 `localStorage` 前缀 `skills-master.*` / `skills-master:*`（不再读取旧 `skills-manager.*` 键，确保与老版 WebView2 视图状态完全独立）、默认 GitHub 备份仓库建议名 `skills-master-backup`。
-     - 更新与仓库指向：Tauri updater `endpoints`、应用内更新检查 API、`AgentControlSetupCard` 的 `manage-skills` 源、Settings/WhatsNew/Issue 模板均切换至 `Pathto1804/skills-manager`。同时移除 `ensure_central_repo` 中对 `.agent-skills` 的自动重命名兜底，避免启动时误触遗留目录。
+     - 更新与仓库指向：Tauri updater `endpoints`、应用内更新检查 API、`AgentControlSetupCard` 的 `manage-skills` 源、Settings/WhatsNew/Issue 模板均切换至 `Pathto1804/skills-master`（最初为 `Pathto1804/skills-manager`，后于 `[Fork-006]` 随仓库更名同步切换）。同时移除 `ensure_central_repo` 中对 `.agent-skills` 的自动重命名兜底，避免启动时误触遗留目录。
   2. **刻意保留的协议级兼容命名**：
      - 保留中央库内 `skills/.skills-manager/` 元数据目录、`refs/skills-manager/*` 隐藏引用前缀、`# skills-manager: oversized skills...` `.gitignore` 标记、`created_by: "skills-manager"`、SQLite `scenarios*` 表名以及 GitHub OAuth Device Flow Client ID（对应授权页仍提示移除 `skills-manager`），保证历史远端 Git 备份 100% 兼容。
      - `is_regenerable`（`central_repo.rs`）与 `ensure_gitignore`（`git_backup.rs`）同时识别 `.skills-master.lock` 与 `.skills-manager.lock`，避免旧库迁移后残留锁文件阻塞清理或备份。
@@ -65,3 +65,14 @@
   2. **共享路径改写与共存安全防线**：将 `app_state::repoint_after_move` 拆分为可复用的 `rebase_db_paths` 与 `repoint_symlinks`（通过 `dunce::simplified` + 规范路径兼容 Windows junction 与 Unix symlink）。导入后强制写入 `auto_backup_enabled = "false"`；默认 `repoint_symlinks = false` 时清空 `skill_targets` 并不触碰任何现有 Agent/项目符号链接（依托 `ReplacePolicy::NoClobber` 防止启动同步误覆写旧版链接），勾选后才执行切流重指。
   3. **显式引导、禁止静默迁移**：新增 `LegacyMigrationBanner`（空库且旧版存在技能时在 Dashboard / MySkills 展示，关闭状态存 `localStorage["skills-master.legacyMigrationBannerDismissed"]`）与 Settings 迁移卡片（仅在当前库为 0 skills 时启用迁移按钮）。
 - **影响文件**：`src-tauri/src/core/{legacy_migration.rs,mod.rs,central_repo.rs,app_state.rs,skill_store.rs,git_credentials.rs}`、`src-tauri/src/{commands/settings.rs,lib.rs}`、`src/{lib/tauri.ts,components/LegacyMigrationBanner.tsx,views/{Dashboard,MySkills,Settings}.tsx,i18n/{en,zh}.json}`、`codewiki/{architecture,modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-006] 2026-12-06 — 将个人 Fork GitHub 仓库更名为 `Pathto1804/skills-master` 并同步全量引用
+
+- **背景**：应用品牌、运行时目录与 CLI 已在 `[Fork-004]` 完成向 `Skills Master` 的隔离重命名，但个人 Fork 仓库仍名为 `Pathto1804/skills-manager`，导致更新端点、仓库链接与上游 `xingkongliang/skills-manager` 同名混淆，且依赖 GitHub 改名后的隐式重定向不够稳固。
+- **决策**：
+  1. **远端仓库更名与本地切换**：将 GitHub 仓库由 `Pathto1804/skills-manager` 重命名为 `Pathto1804/skills-master`（保留 Fork 血缘 `parent = xingkongliang/skills-manager`），同步清空继承自上游的 `homepageUrl`，并更新本地 `origin` URL 与 `gh repo set-default Pathto1804/skills-master`（同时保持 `upstream` 与 `remote.upstream.pushurl = no_push` 不变）。
+  2. **同步代码、配置与治理文档引用**：将 Tauri updater `endpoints`、`settings::check_app_update` API 与回退页、`AgentControlSetupCard` 的 `manage-skills` URL、`WhatsNewDialog`、`Settings` GitHub 链接、`.github/ISSUE_TEMPLATE/config.yml`、`AGENTS.md` 以及本文件当前指引全部切换为 `Pathto1804/skills-master`。
+  3. **兼容性与前提约束**：不改动协议级内部命名（`skills/.skills-manager/`、`refs/skills-manager/*`、`scenarios*` 表等）、旧版迁移夹具及 `upstream` 指向；后续不在 `Pathto1804` 账号下新建同名 `skills-manager` 仓库，以维持 GitHub 自动重定向有效。
+- **影响文件**：`src-tauri/tauri.conf.json`、`src-tauri/src/commands/settings.rs`、`src/components/{AgentControlSetupCard,WhatsNewDialog}.tsx`、`src/views/Settings.tsx`、`.github/ISSUE_TEMPLATE/config.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/skills-master-rename-and-migration.md`、`codewiki/specs/github-repo-rename-to-skills-master.md`。
