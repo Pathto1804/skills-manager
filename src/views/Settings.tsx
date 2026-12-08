@@ -215,7 +215,7 @@ export function Settings() {
   const [migratingLegacy, setMigratingLegacy] = useState(false);
 
   const GITHUB_URL = "https://github.com/Pathto1804/skills-master";
-  const WEBSITE_URL = "https://skillsmanager.dev";
+  const WEBSITE_URL = `${GITHUB_URL}/releases`;
 
   const startEditPath = useCallback((key: string, currentPath: string) => {
     setEditingPathKey(key);
