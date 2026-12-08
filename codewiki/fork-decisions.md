@@ -52,8 +52,8 @@
   2. **刻意保留的协议级兼容命名**：
      - 保留中央库内 `skills/.skills-manager/` 元数据目录、`refs/skills-manager/*` 隐藏引用前缀、`# skills-manager: oversized skills...` `.gitignore` 标记、`created_by: "skills-manager"`、SQLite `scenarios*` 表名以及 GitHub OAuth Device Flow Client ID（对应授权页仍提示移除 `skills-manager`），保证历史远端 Git 备份 100% 兼容。
      - `is_regenerable`（`central_repo.rs`）与 `ensure_gitignore`（`git_backup.rs`）同时识别 `.skills-master.lock` 与 `.skills-manager.lock`，避免旧库迁移后残留锁文件阻塞清理或备份。
-  3. **Updater 签名公钥说明（已知待办）**：
-     - `src-tauri/tauri.conf.json` 当前暂时沿用上游占位 `plugins.updater.pubkey`；在维护者生成并替换自有的 minisign 公私钥对与 CI 签名 Secret 前，应用内自动更新签名校验不会生效，但不影响本地运行与手动检查/跳转 Releases。
+  3. **Updater 签名公钥说明**：
+     - `src-tauri/tauri.conf.json` 在 `[Fork-004]` 阶段曾暂时沿用上游占位 `plugins.updater.pubkey`，已于 `[Fork-007]` 替换为本 Fork 独立的 minisign 公私钥对。
 - **影响文件**：`package.json`、`package-lock.json`、`index.html`、`README.md`、`AGENTS.md`、`skills/manage-skills/SKILL.md`、`scripts/{prepare-release,run-rust-cli}.mjs`、`.github/workflows/release.yml`、`.github/ISSUE_TEMPLATE/{bug_report.md,config.yml}`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`、`src-tauri/src/bin/skills-master-cli.rs`（原 `skills-manager-cli.rs`）、`src-tauri/src/{lib.rs,commands/{settings,skills}.rs,core/{central_repo,repo_lock,cli_bridge,git_credentials,git_backup,git_fetcher,github_api,skillssh_api,well_known,sync_engine,merge/apply}.rs}`、`src/{components/{AgentControlSetupCard,Sidebar,WhatsNewDialog}.tsx,context/AppContext.tsx,hooks/useSkillViewMode.ts,views/{Backup,MySkills.test,ProjectDetail,Settings}.tsx,i18n/{en,zh,zh-TW,es,ko}.json}`、`codewiki/{README,architecture,modules,data-and-sync-flows,fork-decisions}.md`。
 ---
 
@@ -76,3 +76,14 @@
   2. **同步代码、配置与治理文档引用**：将 Tauri updater `endpoints`、`settings::check_app_update` API 与回退页、`AgentControlSetupCard` 的 `manage-skills` URL、`WhatsNewDialog`、`Settings` GitHub 链接、`.github/ISSUE_TEMPLATE/config.yml`、`AGENTS.md` 以及本文件当前指引全部切换为 `Pathto1804/skills-master`。
   3. **兼容性与前提约束**：不改动协议级内部命名（`skills/.skills-manager/`、`refs/skills-manager/*`、`scenarios*` 表等）、旧版迁移夹具及 `upstream` 指向；后续不在 `Pathto1804` 账号下新建同名 `skills-manager` 仓库，以维持 GitHub 自动重定向有效。
 - **影响文件**：`src-tauri/tauri.conf.json`、`src-tauri/src/commands/settings.rs`、`src/components/{AgentControlSetupCard,WhatsNewDialog}.tsx`、`src/views/Settings.tsx`、`.github/ISSUE_TEMPLATE/config.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/skills-master-rename-and-migration.md`、`codewiki/specs/github-repo-rename-to-skills-master.md`。
+
+---
+
+## [Fork-007] 2026-12-07 — 切换为自有 Tauri Updater 签名体系并裁减 Release 流水线脱离原仓库依赖
+
+- **背景**：完成 `[Fork-006]` 仓库地址切换后，应用检查更新和端内升级的 URL 已指向 `Pathto1804/skills-master`，但仍存在三项原仓库残留依赖：`src-tauri/tauri.conf.json` 仍使用原仓库作者的 `plugins.updater.pubkey`（且本仓库缺少 `TAURI_SIGNING_PRIVATE_KEY` Secret）、`.github/workflows/release.yml` 强制要求 Apple 开发者签名/公证凭据且保留原官网 `skillsmanager.dev` 重建钩子、`Settings.tsx` 与 Issue 模板仍将下载/官网指向 `https://skillsmanager.dev`。
+- **决策**：
+  1. **启用独立 Updater 签名密钥**：生成 Fork 专属 minisign 公私钥对，将新公钥写入 `src-tauri/tauri.conf.json`（`plugins.updater.pubkey`），并将私钥及口令（`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）配置到 `Pathto1804/skills-master` GitHub Secrets，本地临时密钥文件用后即清。首次切流时，已安装旧版公钥二进制的客户端需手动覆盖安装一次含新公钥的版本，此后即可使用端内自动更新。
+  2. **按实际平台裁剪 `.github/workflows/release.yml`**：保留 `Windows-x64` 与 `Linux-x64` 构建目标及对应的 `verify-updater-assets` 校验（`skills-master-cli-Windows-x64.exe`、`skills-master-cli-Linux-x64` 与 `windows-x86_64` / `linux-x86_64` updater 元数据），移除无 Apple Developer ID 凭据时必败的 macOS 签名/公证步骤及上游官网 `Rebuild skillsmanager.dev`（`VERCEL_DEPLOY_HOOK_URL`）步骤。
+  3. **清理官网下载跳转**：将 `src/views/Settings.tsx` 的 `WEBSITE_URL` 与 `.github/ISSUE_TEMPLATE/config.yml` 跳转指向 `https://github.com/Pathto1804/skills-master/releases`，并更新 `README.md` 明确本 Fork 的发布包与更新来源于本仓库 Releases（同时保留上游仓库归属说明）。
+- **影响文件**：`src-tauri/tauri.conf.json`、`.github/workflows/release.yml`、`src/views/Settings.tsx`、`.github/ISSUE_TEMPLATE/config.yml`、`README.md`、`codewiki/fork-decisions.md`。

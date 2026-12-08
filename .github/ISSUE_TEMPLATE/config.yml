@@ -3,6 +3,6 @@ contact_links:
   - name: Discussions / 讨论
     url: https://github.com/Pathto1804/skills-master/discussions
     about: Questions, ideas, or general discussion. / 提问、想法、闲聊请到 Discussions。
-  - name: Website / 官网
-    url: https://skillsmanager.dev
-    about: Downloads, feature overview, and the quick start. / 下载、功能介绍与快速上手。
+  - name: Releases / 发布与下载
+    url: https://github.com/Pathto1804/skills-master/releases
+    about: Downloads, release notes, and updates. / 下载安装包、查看发布说明与更新。
